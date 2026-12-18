@@ -55,16 +55,57 @@ Beam/B&B) и не смешивается с ними.
 
 ## Сравниваемые бэкенды
 
-| Бэкенд | Вариант | Как подключается | Статус проверки |
+| Бэкенд | Вариант | Как подключается | Статус проверки (спайк 2026-12-18) |
 |---|---|---|---|
-| OR-Tools | SCIP | `Google.OrTools` (C# wrapper, in-process) | проверить версию, runtime win-x64/linux-x64, net10.0 |
-| OR-Tools | CBC | `Google.OrTools` (C# wrapper, in-process) | проверить аналогично |
-| HiGHS | standalone | официальный CLI `highs` через MPS-файл или подтверждённый .NET/native-пакет | проверить наличие пакета/бинарника, версию, лицензию |
-| HiGHS | через OR-Tools | только если целевая версия OR-Tools реально предоставляет HiGHS в C# | опциональная дополнительная строка, не замена standalone HiGHS |
+| OR-Tools | SCIP | `Google.OrTools` 9.15.6755 (net8.0/net462, совместим с net10.0), in-process; runtime-пакеты win-x64/linux-x64/linux-arm64/osx-* | **Проверено:** restore на net10.0/win-x64, тестовая MIP решена: `OPTIMAL`, obj=0.2; доступны `SetTimeLimit`, `SetSolverSpecificParametersAsString`, `SetHint`, `Objective.BestBound`, `NumVariables/NumConstraints` |
+| OR-Tools | CBC | то же (`Google.OrTools` 9.15.6755) | **Проверено:** тестовая MIP решена: `OPTIMAL`, obj=0.2; тот же C#-интерфейс |
+| HiGHS | standalone .NET | `Highs.Native` 1.16.1 (ERGO-Code, MIT, .NET Standard 2.0, 23.18 MiB; runtimes win-x64/linux-x64/linux-arm64/arm/win-arm64/win-x86/osx-*) | **Проверено:** restore на net10.0/win-x64, `readModel(MPS)` → `kOptimal`, obj=0.2, dual=0.2, MipGap=0; API `setOptionValue`, `run`, `GetModelStatus`, `getInfo`, `getSolution`, `setSolution` |
+| HiGHS | standalone CLI | официальный релиз HiGHS v1.16.1 (GitHub): `highs-1.16.1-x86_64-windows-mit.zip` (6.2 MB), `highs-1.16.1-x86_64-linux-gnu-static-mit.tar.gz` (8.5 MB); MIT | **Проверено (win-x64):** `highs.exe --version` → 1.16.1, MPS решён: `Status Optimal`, primal/dual 0.2, solution file; CLI-опции `--model_file`, `--time_limit`, `--threads`, `--solution_file`, `--options_file`; `mip_rel_gap` — через options file. Linux-бинарник не запускался (наличие релиза проверено) |
+| HiGHS | через OR-Tools | — | **Недоступно в OR-Tools 9.15.6755:** C#-обёртка `LinearSolver` экспортирует `SCIP_MIXED_INTEGER_PROGRAMMING`, `CBC_MIXED_INTEGER_PROGRAMMING`, `SAT_INTEGER_PROGRAMMING`; `HIGHS` в enum отсутствует — строка снимается |
 
 Версии бэкендов и библиотек фиксируются до прогона и указываются в разделе
 «Окружение». Если бэкенд недоступен на стенде, это фиксируется как отдельный
 результат с причиной, а не скрывается.
+
+### Спайк доступности (2026-12-18)
+
+Условия: Windows x64, .NET SDK 10.0.404, target `net10.0`; временные проекты
+вне репозитория; одинаковый минимальный MPS (2 binary `y`, continuous `z`,
+assignment + link-ограничение, оптимум 0.2 — проверка `ExhaustiveSolver`-стиля).
+
+**OR-Tools 9.15.6755** (последняя стабильная на NuGet; 10.0.0-rc.1 — prerelease):
+- лицензия Apache-2.0; core-пакет ~1.4 MB, но зависимости тянут runtime-пакеты
+  для всех платформ (`win-x64` ~20.0 MB, `linux-x64` ~25.2 MB, а также
+  linux-arm64/osx-arm64/osx-x64) и `Google.Protobuf` 3.33.1;
+- `Solver.CreateSolver("SCIP")` и `"CBC"` возвращают рабочие солверы, тестовая
+  MIP решается `OPTIMAL` с obj=0.2;
+- для оракула доступны статус, objective, `BestBound` (dual bound), time limit,
+  hint (`SetHint`), solver-specific parameters; статусы/списки переменных;
+- HiGHS в C#-обёртке 9.15 отсутствует.
+
+**HiGHS 1.16.1** (релиз GitHub от 2026-12-02; MIT):
+- `Highs.Native` 1.16.1 (ERGO-Code, .NET Standard 2.0, MIT): `.NET`-сборка
+  ~27 KB + нативные `highs.dll` (~13.3 MB win-x64), `highs.so` (~7.3 MB
+  linux-x64) и др.; NuGet-пакет ~23.18 MiB;
+- C# API: `HighsLpSolver` + `readModel` (MPS), `setOptionValue`/`setStringOptionValue`,
+  `run`, `GetModelStatus` (`kOptimal`, `kTimeLimit`, `kInfeasible`, ...),
+  `getInfo` (`ObjectiveValue`, `DualBound`, `MipGap`, `NodeCount`,
+  `PrimalSolutionStatus`), `getSolution`, `setSolution` (warm start);
+  поддерживаются `time_limit`, `mip_rel_gap`, `mip_abs_gap`, `threads`,
+  `presolve`, `output_flag`; замечено deprecation-предупреждение для
+  `setOptionValue(string,string)` (предлагается `setStringOptionValue`);
+- standalone CLI v1.16.1 также решает MPS (`--model_file`, `--time_limit`,
+  `--threads`, `--solution_file`, `--options_file`) и пишет solution/status;
+  Windows-архив проверен фактически, Linux-архив — по наличию релиза
+  (запуск Linux-бинарника — задача CI-job/стенда).
+
+**Вывод спайка:** оба бэкенда доступны и работоспособны на `net10.0/win-x64`.
+Для HiGHS основной путь для адаптера — `Highs.Native` (in-process: нет
+процесса/парсинга MPS, есть dual bound и `setSolution`), CLI оставить
+запасным/внешним runner'ом для MPS-воспроизводимости. Для OR-Tools —
+`Google.OrTools` с SCIP/CBC. Основной CI не должен требовать нативных
+MIP-библиотек; проверка на linux-x64 (`Highs.Native`/CLI и OR-Tools) —
+отдельная CI-job этапа 5.
 
 ## Условия честного сравнения
 
@@ -234,6 +275,12 @@ Beam/B&B) и не смешивается с ними.
 заполнено; версия OR-Tools — не заполнено; версия HiGHS — не заполнено;
 способ подключения HiGHS (CLI/native) — не заполнено; параметры решателей —
 не заполнено; дата прогона — не заполнено.
+
+**Спайк доступности (зафиксировано до прогонов):** 2026-12-18, Windows x64,
+.NET SDK 10.0.404, target `net10.0`; проверены OR-Tools 9.15.6755 (SCIP/CBC,
+`Google.OrTools`, Apache-2.0) и HiGHS 1.16.1 (`Highs.Native` 1.16.1 MIT и CLI
+`highs.exe` v1.16.1 MIT); подробности — в разделе «Спайк доступности» выше.
+Linux-проверка (`Highs.Native`/CLI, OR-Tools) остаётся задачей CI-job этапа 5.
 
 **Правило допустимости и целевая функция:** path-based MIP unsplittable MCF,
 безусловная минимизация MLU по пулу кандидатов, `Feasible = (MLU ≤ 1)`;

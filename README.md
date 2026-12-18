@@ -103,8 +103,8 @@ docs/                          # модель задачи, планы эксп�
 
 ```bash
 # Демо-запуск
-dotnet run --project src/NetGraph.Cli -c Release -- 50 120 60 5 8
-# аргументы: [узлы] [доп. рёбра] [потоки] [k путей] [beam width]
+dotnet run --project src/NetGraph.Cli -c Release -- 50 120 60 5 8 42
+# аргументы: [узлы] [доп. рёбра] [потоки] [k путей] [beam width] [seed]
 
 # Тесты
 dotnet test

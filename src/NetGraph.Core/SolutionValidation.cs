@@ -79,17 +79,20 @@ public static class SolutionValidator
                 report.Add("MluForEmptyPool", "При пустом пуле Mlu должен быть float.PositiveInfinity.");
             if (result.Utilization is not null)
                 report.Add("UtilizationForEmptyPool", "При пустом пуле Utilization должен быть null.");
+            if (result.Status != SolverStatus.Infeasible)
+                report.Add("InfeasibleStatusExpected",
+                    $"При пустом пуле ожидался Status=Infeasible, получено {result.Status}.");
             return report;
         }
 
         if (assignment is null)
         {
-            // Sentinel «нет решения» (например, constrained-неразрешимость):
-            // Status в текущем SolverResult ещё не введён (этап 2), поэтому
-            // принимаем канонический набор +inf / false / null.
+            // Sentinel «нет решения» (constrained-неразрешимость или бюджет без incumbent):
+            // канонический набор +inf / false / null при Status Infeasible или Unknown.
             bool sentinel = !result.Feasible
                 && result.Utilization is null
-                && float.IsPositiveInfinity(result.Mlu);
+                && float.IsPositiveInfinity(result.Mlu)
+                && result.Status is SolverStatus.Infeasible or SolverStatus.Unknown;
             if (sentinel)
                 return report;
 
@@ -135,6 +138,31 @@ public static class SolutionValidator
         if (result.Feasible != expectedFeasible)
             report.Add("FeasibleMismatch",
                 $"result.Feasible={result.Feasible}, ожидалось {expectedFeasible} (MLU={evaluatedMlu}).");
+
+        if (result.Status == SolverStatus.Infeasible)
+            report.Add("InfeasibleWithAssignment", "Status=Infeasible несовместим с наличием назначения.");
+
+        if (result.ProvenOptimal && result.Status != SolverStatus.Optimal)
+            report.Add("ProvenOptimalStatusMismatch",
+                $"ProvenOptimal=true требует Status=Optimal, получено {result.Status}.");
+
+        if (result.Status == SolverStatus.Optimal && !result.ProvenOptimal)
+            report.Add("OptimalStatusWithoutProof",
+                "Status=Optimal требует ProvenOptimal=true.");
+
+        if (result.ProvenOptimal)
+        {
+            if (result.LowerBound is null)
+            {
+                report.Add("MissingLowerBound",
+                    "ProvenOptimal=true требует LowerBound = OPT_pool.");
+            }
+            else if (!ModelTolerances.ApproximatelyEqual(result.LowerBound.Value, evaluatedMlu))
+            {
+                report.Add("LowerBoundMismatch",
+                    $"ProvenOptimal=true: LowerBound={result.LowerBound.Value}, MLU={evaluatedMlu}.");
+            }
+        }
 
         if (result.Utilization is null)
         {

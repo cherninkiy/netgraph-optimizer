@@ -43,7 +43,10 @@ public class SolutionValidatorTests
         var graph = SampleGraph();
         var demands = new[] { new TrafficDemand(0, 3, 40f, 100f) };
         var candidates = new[] { Array.Empty<PathCandidate>() };
-        var result = new SolverResult(float.PositiveInfinity, null, null, Feasible: false);
+        var result = new SolverResult(float.PositiveInfinity, null, null, Feasible: false)
+        {
+            Status = SolverStatus.Infeasible
+        };
 
         var report = SolutionValidator.Validate(graph, demands, candidates, result);
 

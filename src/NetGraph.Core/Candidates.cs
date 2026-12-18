@@ -3,9 +3,6 @@
 /// <summary>Кандидат-путь для одного спроса: узлы, рёбра и нагрузка на каждое ребро.</summary>
 public sealed record PathCandidate(int[] Nodes, int[] Edges, float[] Loads, float Latency, float RequiredBandwidth);
 
-/// <summary>Результат солвера: MLU, назначение путей по спросам и вектор утилизации линков.</summary>
-public sealed record SolverResult(float Mlu, int[]? PathIndices, float[]? Utilization, bool Feasible);
-
 public static class CandidateBuilder
 {
     /// <summary>

@@ -137,4 +137,13 @@ public sealed record SolverResult(float Mlu, int[]? PathIndices, float[]? Utiliz
     public SolverStatus Status { get; init; } = SolverStatus.Unknown;
 
     public SolverStats? Stats { get; init; }
+
+    /// <summary>
+    /// Значение z MIP-модели (только для диагностики/отчёта о расхождении с MluEvaluator).
+    /// Итоговый Mlu результата всегда пересчитывается через MluEvaluator.
+    /// </summary>
+    public double? MluModel { get; init; }
+
+    /// <summary>Диагностическое сообщение бэкенда/адаптера (например, при Invalid/Unknown).</summary>
+    public string? Message { get; init; }
 }

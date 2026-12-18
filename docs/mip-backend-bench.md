@@ -107,6 +107,20 @@ assignment + link-ограничение, оптимум 0.2 — проверк�
 MIP-библиотек; проверка на linux-x64 (`Highs.Native`/CLI и OR-Tools) —
 отдельная CI-job этапа 5.
 
+**Ограничение совместного использования (обнаружено при 3.3):**
+`Google.OrTools.runtime.win-x64` и `Highs.Native` оба содержат
+`runtimes/win-x64/native/highs.dll` с разными версиями/ABI (8.5 MiB vs
+13.3 MiB). Если оба пакета попадают в один output/процесс, один
+перезаписывает другой, и OR-Tools падает при загрузке
+`google-ortools-native.dll`: `DllNotFoundException` / `0x8007007F`
+(«procedure not found»). Поэтому адаптеры вынесены в отдельные проекты
+`NetGraph.Oracle.OrTools` и `NetGraph.Oracle.Highs`; общие контракты,
+`MipModelBuilder` и `MipOracleSolver` — в `NetGraph.Oracle`. Прогоны
+сравнения бэкендов следует выполнять в изолированных процессах/приложениях
+(один native-пакет на процесс). Для HiGHS-адаптера используется `passMip`
+(`passLp` игнорирует integrality и решает LP-релаксацию) и
+`setStringOptionValue`.
+
 ## Условия честного сравнения
 
 - Один и тот же `McfInstance` (граф, спросы, пул кандидатов), одни и те же

@@ -8,9 +8,6 @@ public sealed record SolverResult(float Mlu, int[]? PathIndices, float[]? Utiliz
 
 public static class CandidateBuilder
 {
-    /// <summary>Допуск при сравнении задержки пути с MaxLatency (float-арифметика).</summary>
-    private const float LatencyEpsilon = 1e-5f;
-
     /// <summary>
     /// Для каждого спроса находит k путей-кандидатов, пересчитывает задержку по
     /// Link.Latency (не по стоимости) и считает нагрузки на рёбра.
@@ -43,7 +40,7 @@ public static class CandidateBuilder
                     latency += link.Latency;
                 }
 
-                if (latency > d.MaxLatency + LatencyEpsilon)
+                if (latency > d.MaxLatency + ModelTolerances.LatencyEpsilon)
                     continue; // страховка: задержка пути должна укладываться в лимит спроса
 
                 list.Add(new PathCandidate(p.Nodes, p.Edges, loads, latency, d.RequiredBandwidth));
@@ -56,20 +53,29 @@ public static class CandidateBuilder
     }
 }
 
-/// <summary>Оценка MLU (Max Link Utilization) для назначения путей.</summary>
+/// <summary>
+/// Нормативный источник истины для MLU и утилизации: пересчитывает утилизацию
+/// по рёбрам из графа (RequiredBandwidth / Link.Bandwidth), а не суммирует
+/// PathCandidate.Loads (Loads — только float-кэш для солверов).
+/// </summary>
 public static class MluEvaluator
 {
-    /// <summary>Заполняет вектор утилизации и возвращает MLU.</summary>
+    /// <summary>Заполняет вектор утилизации (порядок — по индексам рёбер графа) и возвращает MLU.</summary>
     public static float Evaluate(
         NetworkGraph graph, PathCandidate[][] candidates, ReadOnlySpan<int> assignment, Span<float> utilization)
     {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(candidates);
         utilization.Clear();
 
         for (int i = 0; i < candidates.Length; i++)
         {
             var c = candidates[i][assignment[i]];
             for (int j = 0; j < c.Edges.Length; j++)
-                utilization[c.Edges[j]] += c.Loads[j];
+            {
+                int edge = c.Edges[j];
+                utilization[edge] += c.RequiredBandwidth / graph.GetLink(edge).Bandwidth;
+            }
         }
 
         float mlu = 0f;

@@ -8,7 +8,13 @@ public sealed record SolverResult(float Mlu, int[]? PathIndices, float[]? Utiliz
 
 public static class CandidateBuilder
 {
-    /// <summary>Для каждого спроса находит k путей-кандидатов и считает нагрузки на рёбра.</summary>
+    /// <summary>Допуск при сравнении задержки пути с MaxLatency (float-арифметика).</summary>
+    private const float LatencyEpsilon = 1e-5f;
+
+    /// <summary>
+    /// Для каждого спроса находит k путей-кандидатов, пересчитывает задержку по
+    /// Link.Latency (не по стоимости) и считает нагрузки на рёбра.
+    /// </summary>
     public static PathCandidate[][] Build(
         NetworkGraph graph, TrafficDemand[] demands, int k, KShortestPathsFinder? finder = null)
     {
@@ -29,10 +35,18 @@ public static class CandidateBuilder
                 if (p.Edges.Length == 0) continue; // тривиальный путь from == to
 
                 var loads = new float[p.Edges.Length];
+                float latency = 0f;
                 for (int j = 0; j < p.Edges.Length; j++)
-                    loads[j] = d.RequiredBandwidth / graph.GetLink(p.Edges[j]).Bandwidth;
+                {
+                    var link = graph.GetLink(p.Edges[j]);
+                    loads[j] = d.RequiredBandwidth / link.Bandwidth;
+                    latency += link.Latency;
+                }
 
-                list.Add(new PathCandidate(p.Nodes, p.Edges, loads, p.Latency, d.RequiredBandwidth));
+                if (latency > d.MaxLatency + LatencyEpsilon)
+                    continue; // страховка: задержка пути должна укладываться в лимит спроса
+
+                list.Add(new PathCandidate(p.Nodes, p.Edges, loads, latency, d.RequiredBandwidth));
             }
 
             result[i] = list.ToArray();

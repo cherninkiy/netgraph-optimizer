@@ -1,15 +1,22 @@
 ﻿namespace NetGraph.Core;
 
-public readonly record struct PathResult(int[] Nodes, int[] Edges, float Latency);
+/// <summary>
+/// Путь из алгоритма Йена: узлы, рёбра, суммарная задержка (sum Link.Latency)
+/// и суммарная стоимость (sum Link.Cost), по которой упорядочиваются пути.
+/// </summary>
+public readonly record struct PathResult(int[] Nodes, int[] Edges, float Latency, float Cost);
 
 /// <summary>
-/// Поиск k кратчайших путей (по latency) — алгоритм Йена на базе Дейкстры,
-/// с отсечением по maxLatency (Branch & Bound на уровне пути).
+/// Поиск k кратчайших простых путей по Cost — алгоритм Йена на базе Дейкстры.
+/// maxLatency — фильтр по суммарной задержке (sum Link.Latency), а не
+/// ограниченный по задержке кратчайший путь: пути перебираются в порядке Cost
+/// и отбрасываются, если их Latency превышает maxLatency.
 /// Буферы Дейкстры переиспользуются между вызовами (generation-штампы).
 /// </summary>
 public sealed class KShortestPathsFinder
 {
     private float[] _dist = Array.Empty<float>();
+    private float[] _latency = Array.Empty<float>();
     private long[] _stamp = Array.Empty<long>();
     private int[] _prevEdge = Array.Empty<int>();
     private long _generation;
@@ -24,7 +31,7 @@ public sealed class KShortestPathsFinder
 
         if (from == to)
         {
-            result.Add(new PathResult(new[] { from }, Array.Empty<int>(), 0f));
+            result.Add(new PathResult(new[] { from }, Array.Empty<int>(), 0f, 0f));
             return result;
         }
 
@@ -96,10 +103,16 @@ public sealed class KShortestPathsFinder
             if (spur is not { } sp)
                 continue;
 
+            float rootCost = 0f;
             float rootLatency = 0f;
             for (int i = 0; i < spurIndex; i++)
-                rootLatency += graph.GetLink(basePath.Edges[i]).Latency;
+            {
+                var rootLink = graph.GetLink(basePath.Edges[i]);
+                rootCost += rootLink.Cost;
+                rootLatency += rootLink.Latency;
+            }
 
+            float totalCost = rootCost + sp.Cost;
             float totalLatency = rootLatency + sp.Latency;
             if (totalLatency > maxLatency)
                 continue; // отсечение по задержке
@@ -115,9 +128,9 @@ public sealed class KShortestPathsFinder
             if (totalEdges.Length == 0)
                 continue;
 
-            var candidate = new PathResult(totalNodes, totalEdges, totalLatency);
+            var candidate = new PathResult(totalNodes, totalEdges, totalLatency, totalCost);
             if (!seen.Contains(Key(totalNodes)))
-                candidates.Push(totalLatency, candidate);
+                candidates.Push(totalCost, candidate);
         }
     }
 
@@ -127,6 +140,7 @@ public sealed class KShortestPathsFinder
         _generation++;
         long gen = _generation;
         _dist[src] = 0f;
+        _latency[src] = 0f;
         _stamp[src] = gen;
         _prevEdge[src] = -1;
 
@@ -157,6 +171,7 @@ public sealed class KShortestPathsFinder
                 if (_stamp[v] != gen || nd < _dist[v])
                 {
                     _dist[v] = nd;
+                    _latency[v] = _latency[u] + link.Latency;
                     _stamp[v] = gen;
                     _prevEdge[v] = edgeIdx;
                     heap.Push(nd, v);
@@ -182,7 +197,7 @@ public sealed class KShortestPathsFinder
 
         revNodes.Reverse();
         revEdges.Reverse();
-        return new PathResult(revNodes.ToArray(), revEdges.ToArray(), _dist[dst]);
+        return new PathResult(revNodes.ToArray(), revEdges.ToArray(), _latency[dst], _dist[dst]);
     }
 
     private void EnsureCapacity(int nodeCount)
@@ -190,6 +205,7 @@ public sealed class KShortestPathsFinder
         if (_stamp.Length < nodeCount)
         {
             _dist = new float[nodeCount];
+            _latency = new float[nodeCount];
             _stamp = new long[nodeCount];
             _prevEdge = new int[nodeCount];
             _generation = 0;

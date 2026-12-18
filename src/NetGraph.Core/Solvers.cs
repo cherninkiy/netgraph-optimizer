@@ -7,7 +7,7 @@ namespace NetGraph.Core;
 /// оставляем beamWidth лучших частичных решений по MLU.
 /// Векторы утилизации берём из пула — минимум давления на GC.
 /// </summary>
-public sealed class SequentialBeamSolver
+public sealed class SequentialBeamSolver : IMcfSolver
 {
     private readonly struct State
     {
@@ -23,7 +23,20 @@ public sealed class SequentialBeamSolver
         }
     }
 
+    public string Name => "beam";
+
+    public SolverResult Solve(McfInstance instance, McfSolverOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        return SolveCore(instance.Graph, instance.Candidates, options?.BeamWidth ?? 1);
+    }
+
     public SolverResult Solve(NetworkGraph graph, PathCandidate[][] candidates, int beamWidth)
+        => Solve(
+            LegacyMcfInstance.FromCandidates(graph, candidates),
+            new McfSolverOptions { BeamWidth = beamWidth });
+
+    private SolverResult SolveCore(NetworkGraph graph, PathCandidate[][] candidates, int beamWidth)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(candidates);
@@ -152,7 +165,7 @@ public sealed class SequentialBeamSolver
 /// лучший MLU разделяется (Volatile-чтение + lock-обновление),
 /// ветки отсекаются по текущему best (и по утилизации > 1 в Constrained-режиме).
 /// </summary>
-public sealed class ParallelBranchAndBoundSolver
+public sealed class ParallelBranchAndBoundSolver : IMcfSolver
 {
     private NetworkGraph _graph = null!;
     private PathCandidate[][] _candidates = null!; // порядок внутренний, по убыванию полосы
@@ -167,6 +180,21 @@ public sealed class ParallelBranchAndBoundSolver
 
     public long ExploredNodes => Interlocked.Read(ref _explored);
 
+    public string Name => "bnb";
+
+    public SolverResult Solve(McfInstance instance, McfSolverOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        return SolveCore(
+            instance.Graph,
+            instance.Candidates,
+            options?.MaxDegreeOfParallelism,
+            options?.InitialUpperBound,
+            options?.NodeBudget ?? 10_000_000,
+            options?.InitialAssignment,
+            options?.BranchAndBoundMode ?? BranchAndBoundMode.Constrained);
+    }
+
     public SolverResult Solve(
         NetworkGraph graph,
         PathCandidate[][] candidates,
@@ -175,6 +203,25 @@ public sealed class ParallelBranchAndBoundSolver
         long nodeBudget = 10_000_000,
         int[]? initialAssignment = null,
         BranchAndBoundMode mode = BranchAndBoundMode.Constrained)
+        => Solve(
+            LegacyMcfInstance.FromCandidates(graph, candidates),
+            new McfSolverOptions
+            {
+                MaxDegreeOfParallelism = maxDegreeOfParallelism,
+                InitialUpperBound = initialUpperBound,
+                NodeBudget = nodeBudget,
+                InitialAssignment = initialAssignment,
+                BranchAndBoundMode = mode
+            });
+
+    private SolverResult SolveCore(
+        NetworkGraph graph,
+        PathCandidate[][] candidates,
+        int? maxDegreeOfParallelism,
+        float? initialUpperBound,
+        long nodeBudget,
+        int[]? initialAssignment,
+        BranchAndBoundMode mode)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(candidates);

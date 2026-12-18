@@ -88,6 +88,32 @@ public interface IMcfSolver
     SolverResult Solve(McfInstance instance, McfSolverOptions? options = null);
 }
 
+/// <summary>
+/// Внутренняя обёртка для обратной совместимости legacy-перегрузок Solve(graph, candidates, ...).
+/// Солверы Beam/B&amp;B не используют Demands (вся информация в PathCandidate), поэтому
+/// синтетические спросы нужны только для выполнения контракта McfInstance.
+/// </summary>
+internal static class LegacyMcfInstance
+{
+    public static McfInstance FromCandidates(NetworkGraph graph, PathCandidate[][] candidates)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(candidates);
+
+        var demands = new TrafficDemand[candidates.Length];
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            var pool = candidates[i];
+            if (pool is { Length: > 0 } && pool[0] is { Nodes: { Length: > 0 } nodes } first)
+                demands[i] = new TrafficDemand(nodes[0], nodes[^1], first.RequiredBandwidth, first.Latency);
+            else
+                demands[i] = default;
+        }
+
+        return new McfInstance(graph, demands, candidates);
+    }
+}
+
 /// <summary>Статистика прогона решателя.</summary>
 public sealed record SolverStats(
     long ExploredNodes,

@@ -77,4 +77,68 @@ public class SolverContractTests
         Assert.Throws<ArgumentNullException>(() => SolutionValidator.Validate((McfInstance)null!, result));
         Assert.Throws<ArgumentNullException>(() => SolutionValidator.Validate(instance, null!));
     }
+
+    [Fact]
+    public void Solvers_ImplementIMcfSolver_AndExposeNames()
+    {
+        IMcfSolver beam = new SequentialBeamSolver();
+        IMcfSolver bnb = new ParallelBranchAndBoundSolver();
+
+        Assert.Equal("beam", beam.Name);
+        Assert.Equal("bnb", bnb.Name);
+        Assert.Throws<ArgumentNullException>(() => beam.Solve(null!));
+        Assert.Throws<ArgumentNullException>(() => bnb.Solve(null!));
+    }
+
+    [Fact]
+    public void Beam_IMcfSolver_MatchesLegacyOverload()
+    {
+        var graph = SampleGraph();
+        var demands = new[] { new TrafficDemand(0, 2, 10f, 100f) };
+        var candidates = CandidateBuilder.Build(graph, demands, k: 2);
+        var instance = new McfInstance(graph, demands, candidates);
+        IMcfSolver solver = new SequentialBeamSolver();
+
+        var viaInterface = solver.Solve(instance, new McfSolverOptions { BeamWidth = 4 });
+        var legacy = new SequentialBeamSolver().Solve(graph, candidates, beamWidth: 4);
+
+        Assert.Equal(legacy.PathIndices!, viaInterface.PathIndices!);
+        Assert.Equal(legacy.Mlu, viaInterface.Mlu, 3);
+        Assert.Equal(legacy.Feasible, viaInterface.Feasible);
+        Assert.Equal(legacy.Status, viaInterface.Status);
+        var report = SolutionValidator.Validate(instance, viaInterface);
+        Assert.True(report.IsValid, report.ToString());
+    }
+
+    [Fact]
+    public void BranchAndBound_IMcfSolver_UsesOptionsAndProvesOptimum()
+    {
+        var graph = SampleGraph();
+        var demands = new[] { new TrafficDemand(0, 2, 10f, 100f) };
+        var candidates = CandidateBuilder.Build(graph, demands, k: 2);
+        var instance = new McfInstance(graph, demands, candidates);
+        var beam = new SequentialBeamSolver().Solve(graph, candidates, beamWidth: 4);
+        IMcfSolver solver = new ParallelBranchAndBoundSolver();
+
+        var result = solver.Solve(instance, new McfSolverOptions
+        {
+            MaxDegreeOfParallelism = 1,
+            NodeBudget = 10_000_000,
+            InitialUpperBound = beam.Mlu,
+            InitialAssignment = beam.PathIndices,
+            BranchAndBoundMode = BranchAndBoundMode.Unconstrained
+        });
+
+        Assert.NotNull(result.PathIndices);
+        Assert.True(result.ProvenOptimal);
+        Assert.Equal(SolverStatus.Optimal, result.Status);
+        Assert.NotNull(result.LowerBound);
+        Assert.Equal(result.Mlu, result.LowerBound!.Value, 3);
+        Assert.NotNull(result.Stats);
+        Assert.Equal(BranchAndBoundMode.Unconstrained, result.Stats!.Mode);
+        Assert.False(result.Stats!.BudgetExhausted);
+
+        var report = SolutionValidator.Validate(instance, result);
+        Assert.True(report.IsValid, report.ToString());
+    }
 }

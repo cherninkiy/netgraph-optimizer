@@ -25,6 +25,13 @@ public sealed class ValidationReport
 /// </summary>
 public static class SolutionValidator
 {
+    public static ValidationReport Validate(McfInstance instance, SolverResult result)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        ArgumentNullException.ThrowIfNull(result);
+        return Validate(instance.Graph, instance.Demands, instance.Candidates, result);
+    }
+
     public static ValidationReport Validate(
         NetworkGraph graph,
         IReadOnlyList<TrafficDemand> demands,

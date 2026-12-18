@@ -26,6 +26,68 @@ public enum BranchAndBoundMode
     Unconstrained
 }
 
+/// <summary>
+/// Зафиксированный инстанс задачи: граф, спросы и заранее построенные пулы
+/// кандидатов (по одному пулу на спрос, в порядке Demands).
+/// </summary>
+public sealed record McfInstance
+{
+    public NetworkGraph Graph { get; }
+
+    public IReadOnlyList<TrafficDemand> Demands { get; }
+
+    public PathCandidate[][] Candidates { get; }
+
+    public McfInstance(
+        NetworkGraph graph,
+        IReadOnlyList<TrafficDemand> demands,
+        PathCandidate[][] candidates)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(demands);
+        ArgumentNullException.ThrowIfNull(candidates);
+
+        if (demands.Count != candidates.Length)
+            throw new ArgumentException(
+                $"Количество спросов ({demands.Count}) не совпадает с количеством пулов ({candidates.Length}).",
+                nameof(candidates));
+
+        Graph = graph;
+        Demands = demands;
+        Candidates = candidates;
+    }
+}
+
+/// <summary>Единые настройки запуска решателя через IMcfSolver.</summary>
+public sealed record McfSolverOptions
+{
+    public int? BeamWidth { get; init; }
+
+    public long? NodeBudget { get; init; }
+
+    public int? MaxDegreeOfParallelism { get; init; }
+
+    public float? InitialUpperBound { get; init; }
+
+    public int[]? InitialAssignment { get; init; }
+
+    public TimeSpan? TimeLimit { get; init; }
+
+    /// <summary>
+    /// Режим B&amp;B. Null означает «не задан явно»; harness сравнения обязан
+    /// требовать явного значения, чтобы не подменять его дефолтом API.
+    /// </summary>
+    public BranchAndBoundMode? BranchAndBoundMode { get; init; }
+}
+
+/// <summary>Единый интерфейс решателя, работающего на фиксированном McfInstance.</summary>
+public interface IMcfSolver
+{
+    string Name { get; }
+
+    SolverResult Solve(McfInstance instance, McfSolverOptions? options = null);
+}
+
 /// <summary>Статистика прогона решателя.</summary>
 public sealed record SolverStats(
     long ExploredNodes,

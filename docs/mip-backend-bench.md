@@ -121,6 +121,28 @@ MIP-библиотек; проверка на linux-x64 (`Highs.Native`/CLI и O
 (`passLp` игнорирует integrality и решает LP-релаксацию) и
 `setStringOptionValue`.
 
+### Участники и версии (этап 4.1, зафиксировано 2026-12-20)
+
+Участники сравнения и фактические параметры подключения (проверено на
+`net10.0`/win-x64; размеры — фактические `.nupkg` и извлечённых файлов из
+локального NuGet cache, а не оценки):
+
+| Участник | Версия | Подключение / проект | Лицензия | Платформы (runtime-пакеты) | Размер (факт) | Статус проверки |
+|---|---|---|---|---|---|---|
+| OR-Tools / SCIP | `Google.OrTools` 9.15.6755 | `src/NetGraph.Oracle.OrTools`, `OrToolsMipBackend("SCIP")`, in-process MIP через C# `LinearSolver` | Apache-2.0 | win-x64, linux-x64, linux-arm64, osx-x64, osx-arm64 (пакеты `Google.OrTools.runtime.*`) | core `.nupkg` 1.4 MiB (extracted 5.95 MiB); `runtime.win-x64` `.nupkg` 20.02 MiB (extracted 70.68 MiB); `runtime.linux-x64` `.nupkg` 25.22 MiB (extracted 68.07 MiB); зависимость `Google.Protobuf` 3.33.1 (BSD-3-Clause, `.nupkg` 1.35 MiB) | **Проверено:** Oracle-тесты SCIP 4/4 (tiny/small), `OPT_pool` совпадает с `ExhaustiveSolver`, warm start, `RunInfo`; linux-x64 runtime присутствует, запуск — CI-job этапа 5 |
+| OR-Tools / CBC | то же (`Google.OrTools` 9.15.6755) | тот же проект, `OrToolsMipBackend("CBC")`, in-process | Apache-2.0 | те же runtime-пакеты | те же пакеты/размеры, что для SCIP | **Проверено:** Oracle-тесты CBC 4/4 (tiny/small), паритет с `ExhaustiveSolver`, warm start, `RunInfo`; linux-запуск — этап 5 |
+| HiGHS / `Highs.Native` | `Highs.Native` 1.16.1 (ERGO-Code/HiGHS 1.16.1) | `src/NetGraph.Oracle.Highs`, `HighsMipBackend`, in-process через `passMip` (hint — `setSolution`); **основной путь HiGHS** | MIT | win-x64, linux-x64, linux-arm64, linux-arm, win-arm64, win-x86, osx-x64, osx-arm64 | NuGet `.nupkg` 23.18 MiB (extracted 64.28 MiB); native `win-x64/highs.dll` 12.7 MiB, `linux-x64/highs.so` 6.9 MiB | **Проверено:** Oracle-тесты HiGHS 4/4 (tiny/small), `passMip` даёт integer-решения, паритет с `ExhaustiveSolver`, warm start, `RunInfo`; linux-запуск — этап 5 |
+| HiGHS / CLI | HiGHS v1.16.1 (официальный релиз GitHub) | внешний `highs`/`highs.exe` через MPS; запасной/внешний runner, **не основной адаптер** | MIT | win-x64 (zip 6.2 MB), linux-x64 static-mit (tar.gz 8.5 MB) | архив win-x64 6.2 MB; архив linux-x64 8.5 MB; бинарник в репозиторий не входит | **Проверено в спайке (win-x64):** `highs.exe --version` → 1.16.1, MPS решён (`Status Optimal`, primal/dual 0.2); Linux-бинарник не запускался; в текущем `HighsMipBackend` не используется |
+| HiGHS через OR-Tools | — | `Google.OrTools` 9.15.6755 | — | — | — | **Недоступно:** в C#-обёртке `LinearSolver` 9.15.6755 нет solver id `HIGHS` (есть SCIP/CBC/SAT); строка снята, HiGHS им не подменяется |
+
+Оба рабочих участника (`OR-Tools` SCIP/CBC и `HiGHS.Native`) доступны на
+`net10.0`/win-x64; других исключённых участников нет. Из-за конфликта native
+`highs.dll` (см. ниже) `NetGraph.Oracle.OrTools` и `NetGraph.Oracle.Highs`
+собираются в отдельных проектах; прогоны сравнения должны выполняться в
+изолированных процессах/приложениях (один native-пакет на процесс). Версии
+пакетов фиксированы на момент 4.1 и не меняются во время прогонов этапа 4;
+проверка linux-x64 остаётся задачей CI-job этапа 5.
+
 ## Условия честного сравнения
 
 - Один и тот же `McfInstance` (граф, спросы, пул кандидатов), одни и те же
@@ -299,10 +321,16 @@ MIP-библиотек; проверка на linux-x64 (`Highs.Native`/CLI и O
 |---|---|---:|---:|---|---:|---|---:|
 | — | — | — | — | — | — | — | — |
 
-**Окружение:** ОС — не заполнено; CPU — не заполнено; .NET SDK/runtime — не
-заполнено; версия OR-Tools — не заполнено; версия HiGHS — не заполнено;
-способ подключения HiGHS (CLI/native) — не заполнено; параметры решателей —
-не заполнено; дата прогона — не заполнено.
+**Окружение (спайк/текущие проверки; этап 4.1):** ОС — Windows x64
+(`Microsoft Windows NT 10.0.19045.0`); CPU — `AMD Ryzen 7 4800H with Radeon
+Graphics`; .NET SDK — `10.0.404`, runtime — `Microsoft.NETCore.App 10.0.15`,
+target — `net10.0`; OR-Tools — `Google.OrTools` 9.15.6755 (SCIP/CBC);
+HiGHS — `Highs.Native` 1.16.1 (in-process, `passMip`), CLI v1.16.1 — запасной
+внешний runner; параметры решателей для тестового профиля — `threads = 1`,
+`relative_gap = 0` (`MipNumericalPolicy`); дата фиксации участников —
+2026-12-20. Параметры и стенд сравнительных прогонов этапа 4 (time limit,
+повторы, RSS) фиксируются отдельно перед запуском; Linux-проверка — задача
+CI-job этапа 5.
 
 **Спайк доступности (зафиксировано до прогонов):** 2026-12-18, Windows x64,
 .NET SDK 10.0.404, target `net10.0`; проверены OR-Tools 9.15.6755 (SCIP/CBC,

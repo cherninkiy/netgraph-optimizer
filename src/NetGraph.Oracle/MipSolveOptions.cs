@@ -33,7 +33,8 @@ public sealed record MipSolution(
     double? WallTimeMs = null,
     double? TimeToFirstIncumbentMs = null,
     double? TimeToProofMs = null,
-    string? Message = null)
+    string? Message = null,
+    string? TerminationReason = null)
 {
     public bool ProvenOptimal => Status == MipStatus.Optimal;
 }

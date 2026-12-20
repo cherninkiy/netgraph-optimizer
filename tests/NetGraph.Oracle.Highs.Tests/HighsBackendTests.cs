@@ -53,6 +53,19 @@ public class HighsBackendTests
             $"MluModel={result.MluModel}, MluEvaluator={result.Mlu} ({instanceId}).");
         Assert.NotNull(result.Stats);
         Assert.Equal(BranchAndBoundMode.Unconstrained, result.Stats.Mode);
+        Assert.NotNull(result.RunInfo);
+        var run = result.RunInfo;
+        Assert.Equal(backend.Name, run.Backend);
+        Assert.StartsWith("1.16.1", run.Version);
+        Assert.Equal(1, run.Threads);
+        Assert.Equal(TimeSpan.FromSeconds(60), run.TimeLimit);
+        Assert.Equal(0d, run.RelativeGap);
+        Assert.Equal(ModelTolerances.EpsAbs, run.EpsAbs);
+        Assert.Equal(ModelTolerances.EpsRel, run.EpsRel);
+        Assert.Equal(instance.Candidates.Sum(pool => pool.Length) + 1, run.ModelVariables);
+        Assert.True(run.ModelRows > 0);
+        Assert.Equal("kOptimal", run.TerminationReason);
+        Assert.False(run.WarmStartHintProvided);
     }
 
     [Fact]
@@ -79,5 +92,8 @@ public class HighsBackendTests
         Assert.Equal(SolverStatus.Optimal, result.Status);
         Assert.True(result.ProvenOptimal);
         Assert.True(ModelTolerances.ApproximatelyEqual(expected.Mlu, result.Mlu));
+        Assert.NotNull(result.RunInfo);
+        Assert.True(result.RunInfo.WarmStartHintProvided);
+        Assert.Equal("kOptimal", result.RunInfo.TerminationReason);
     }
 }

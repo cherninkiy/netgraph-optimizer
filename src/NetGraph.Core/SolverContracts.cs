@@ -124,6 +124,24 @@ public sealed record SolverStats(
     double? TimeToProofMs = null);
 
 /// <summary>
+/// Метаданные прогона для отчёта сравнения и воспроизводимости:
+/// backend/версия, численная политика, размерность модели и причина завершения.
+/// Для solver'ов без MIP-модели RunInfo может быть null.
+/// </summary>
+public sealed record SolverRunInfo(
+    string Backend,
+    string Version,
+    int Threads,
+    TimeSpan? TimeLimit,
+    double RelativeGap,
+    double EpsAbs,
+    double EpsRel,
+    int ModelVariables,
+    int ModelRows,
+    string TerminationReason,
+    bool WarmStartHintProvided = false);
+
+/// <summary>
 /// Результат солвера: MLU, назначение путей по спросам (в исходном порядке Demands)
 /// и вектор утилизации линков. Позиционный конструктор сохранён для четырёх
 /// исходных полей; дополнительные поля задаются init-свойствами.
@@ -146,4 +164,7 @@ public sealed record SolverResult(float Mlu, int[]? PathIndices, float[]? Utiliz
 
     /// <summary>Диагностическое сообщение бэкенда/адаптера (например, при Invalid/Unknown).</summary>
     public string? Message { get; init; }
+
+    /// <summary>Метаданные прогона (backend/version/threads/time_limit/relative_gap/eps/#vars/#rows/reason).</summary>
+    public SolverRunInfo? RunInfo { get; init; }
 }

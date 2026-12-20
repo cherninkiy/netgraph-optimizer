@@ -13,10 +13,21 @@ public sealed class HighsMipBackend : IMipBackend
 {
     public string Name => "highs-native";
 
+    public string Version
+    {
+        get
+        {
+            var version = typeof(HighsLpSolver).Assembly.GetName().Version;
+            if (version is null) return "unknown";
+            return version.Revision > 0 ? version.ToString() : version.ToString(3);
+        }
+    }
+
     public MipSolution Solve(MipModel model, MipSolveOptions options)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(options);
+        MipNumericalPolicy.Validate(options);
 
         int numCols = model.Variables.Count;
         int numRows = model.Rows.Count;
@@ -108,7 +119,8 @@ public sealed class HighsMipBackend : IMipBackend
                     ObjectiveValue: null,
                     BestBound: null,
                     WallTimeMs: stopwatch.Elapsed.TotalMilliseconds,
-                    Message: $"HiGHS passMip failed: {passStatus}.");
+                    Message: $"HiGHS passMip failed: {passStatus}.",
+                    TerminationReason: "passMipError");
             }
 
             if (model.SolutionHint is double[] hint && hint.Length == numCols)
@@ -133,7 +145,8 @@ public sealed class HighsMipBackend : IMipBackend
                         ObjectiveValue: null,
                         BestBound: null,
                         WallTimeMs: stopwatch.Elapsed.TotalMilliseconds,
-                        Message: $"HiGHS setSolution failed: {hintStatus}.");
+                        Message: $"HiGHS setSolution failed: {hintStatus}.",
+                        TerminationReason: "setSolutionError");
                 }
             }
 
@@ -187,7 +200,8 @@ public sealed class HighsMipBackend : IMipBackend
                     BestBound: bestBound,
                     NodeCount: nodeCount,
                     WallTimeMs: wallTimeMs,
-                    Message: message);
+                    Message: message,
+                    TerminationReason: modelStatus.ToString());
             }
 
             if (!hasPrimal)
@@ -199,7 +213,8 @@ public sealed class HighsMipBackend : IMipBackend
                     BestBound: bestBound,
                     NodeCount: nodeCount,
                     WallTimeMs: wallTimeMs,
-                    Message: $"HiGHS status={modelStatus} without primal solution; {message}");
+                    Message: $"HiGHS status={modelStatus} without primal solution; {message}",
+                    TerminationReason: modelStatus.ToString());
             }
 
             var values = new double[numCols];
@@ -211,7 +226,8 @@ public sealed class HighsMipBackend : IMipBackend
                 bestBound,
                 NodeCount: nodeCount,
                 WallTimeMs: wallTimeMs,
-                Message: message);
+                Message: message,
+                TerminationReason: modelStatus.ToString());
         }
         finally
         {

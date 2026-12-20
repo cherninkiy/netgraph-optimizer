@@ -13,6 +13,16 @@ public sealed class OrToolsMipBackend : IMipBackend
 
     public string Name => $"ortools-{_solverType.ToLowerInvariant()}";
 
+    public string Version
+    {
+        get
+        {
+            var version = typeof(Solver).Assembly.GetName().Version;
+            if (version is null) return "unknown";
+            return version.Revision > 0 ? version.ToString() : version.ToString(3);
+        }
+    }
+
     public OrToolsMipBackend(string solverType = "SCIP")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(solverType);
@@ -23,6 +33,7 @@ public sealed class OrToolsMipBackend : IMipBackend
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(options);
+        MipNumericalPolicy.Validate(options);
 
         var solver = Solver.CreateSolver(_solverType)
             ?? throw new InvalidOperationException($"OR-Tools solver '{_solverType}' недоступен в пакете Google.OrTools.");
@@ -103,7 +114,8 @@ public sealed class OrToolsMipBackend : IMipBackend
                     ObjectiveValue: null,
                     BestBound: null,
                     WallTimeMs: wallTimeMs,
-                    Message: resultStatus.ToString());
+                    Message: resultStatus.ToString(),
+                    TerminationReason: resultStatus.ToString());
             }
 
             var values = new double[variables.Length];
@@ -119,7 +131,8 @@ public sealed class OrToolsMipBackend : IMipBackend
                 double.IsFinite(objectiveValue) ? objectiveValue : null,
                 double.IsFinite(bestBound) ? bestBound : null,
                 WallTimeMs: wallTimeMs,
-                Message: resultStatus.ToString());
+                Message: resultStatus.ToString(),
+                TerminationReason: resultStatus.ToString());
         }
         finally
         {

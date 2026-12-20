@@ -151,6 +151,20 @@ MIP-библиотек; проверка на linux-x64 (`Highs.Native`/CLI и O
   link.Bandwidth`), а не суммированием `PathCandidate.Loads`; `Loads` — только
   `float`-кэш для солверов. `z` модели сохраняется отдельно как `MluModel`.
 
+### Фиксация численной политики в результате
+
+`SolverResult.RunInfo` (`SolverRunInfo`) сохраняет для каждого прогона:
+`Backend`, `Version`, `Threads`, `TimeLimit`, `RelativeGap`, `EpsAbs`,
+`EpsRel`, `ModelVariables`, `ModelRows`, `TerminationReason`,
+`WarmStartHintProvided`. `MipNumericalPolicy` задаёт тестовый профиль
+(`Threads = 1`, `RelativeGap = 0`), валидирует опции (`Threads >= 1`,
+конечный `RelativeGap >= 0`, положительные лимиты) и проверяет gap по
+каноническим `ModelTolerances`. `ProvenOptimal = true` выставляется только
+при `Status = Optimal`, `RelativeGap = 0` и `|objective - best_bound|` в
+пределах `EpsAbs`/`EpsRel`; иначе результат помечается `Feasible`, а
+`LowerBound` берётся из `best_bound`. `MluModel` (`z`) не участвует в
+сравнении качества — только диагностика и `LowerBound`.
+
 ## Сценарии
 
 Параметры и seed'ы фиксируются до прогона; набор не меняется после просмотра

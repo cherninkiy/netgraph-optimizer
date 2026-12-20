@@ -14,18 +14,24 @@ public sealed class MipOracleSolver : IMcfSolver
     private readonly IMipBackend _backend;
     private readonly bool _includeLatencyConstraint;
     private readonly double? _upperBoundOnZ;
+    private readonly double _relativeGap;
 
     public string Name => $"mip-{_backend.Name}";
 
     public MipOracleSolver(
         IMipBackend backend,
         bool includeLatencyConstraint = false,
-        double? upperBoundOnZ = null)
+        double? upperBoundOnZ = null,
+        double relativeGap = MipNumericalPolicy.TestRelativeGap)
     {
         ArgumentNullException.ThrowIfNull(backend);
+        if (!double.IsFinite(relativeGap) || relativeGap < 0d)
+            throw new ArgumentOutOfRangeException(
+                nameof(relativeGap), $"RelativeGap должен быть конечным >= 0, получено {relativeGap}.");
         _backend = backend;
         _includeLatencyConstraint = includeLatencyConstraint;
         _upperBoundOnZ = upperBoundOnZ;
+        _relativeGap = relativeGap;
     }
 
     public SolverResult Solve(McfInstance instance, McfSolverOptions? options = null)
@@ -41,6 +47,15 @@ public sealed class MipOracleSolver : IMcfSolver
         BranchAndBoundMode? mode = options.BranchAndBoundMode;
         bool constrained = mode == BranchAndBoundMode.Constrained;
 
+        var mipOptions = new MipSolveOptions
+        {
+            TimeLimit = options.TimeLimit,
+            RelativeGap = _relativeGap,
+            Threads = options.MaxDegreeOfParallelism ?? MipNumericalPolicy.TestThreads,
+            NodeLimit = options.NodeBudget
+        };
+        MipNumericalPolicy.Validate(mipOptions);
+
         if (demandCount == 0)
         {
             var emptyUtilization = new float[graph.LinksCount];
@@ -50,7 +65,8 @@ public sealed class MipOracleSolver : IMcfSolver
                 ProvenOptimal = true,
                 LowerBound = 0d,
                 MluModel = 0d,
-                Stats = new SolverStats(0, BudgetExhausted: false, stopwatch.Elapsed, mode)
+                Stats = new SolverStats(0, BudgetExhausted: false, stopwatch.Elapsed, mode),
+                RunInfo = CreateRunInfo(mipOptions, 0, 0, "no_demands", warmStartHintProvided: false)
             };
         }
 
@@ -64,7 +80,8 @@ public sealed class MipOracleSolver : IMcfSolver
                     ProvenOptimal = false,
                     LowerBound = null,
                     Stats = new SolverStats(0, BudgetExhausted: false, stopwatch.Elapsed, mode),
-                    Message = $"Пул спроса #{d} пуст."
+                    Message = $"Пул спроса #{d} пуст.",
+                    RunInfo = CreateRunInfo(mipOptions, 0, 0, "empty_pool", warmStartHintProvided: false)
                 };
             }
         }
@@ -76,16 +93,18 @@ public sealed class MipOracleSolver : IMcfSolver
             UpperBoundOnZ = upperBound,
             WarmStartAssignment = options.InitialAssignment
         });
-
-        var mipOptions = new MipSolveOptions
-        {
-            TimeLimit = options.TimeLimit,
-            RelativeGap = 0d,
-            Threads = options.MaxDegreeOfParallelism ?? 1,
-            NodeLimit = options.NodeBudget
-        };
+        bool warmStartHintProvided = model.SolutionHint is not null;
 
         var solution = _backend.Solve(model, mipOptions);
+        string terminationReason = string.IsNullOrWhiteSpace(solution.TerminationReason)
+            ? solution.Status.ToString()
+            : solution.TerminationReason!;
+        var runInfo = CreateRunInfo(
+            mipOptions,
+            model.Variables.Count,
+            model.Rows.Count,
+            terminationReason,
+            warmStartHintProvided);
 
         if (solution.Status == MipStatus.Infeasible)
         {
@@ -103,7 +122,8 @@ public sealed class MipOracleSolver : IMcfSolver
                         stopwatch.Elapsed,
                         mode,
                         solution.TimeToFirstIncumbentMs,
-                        solution.TimeToProofMs)
+                        solution.TimeToProofMs),
+                    RunInfo = runInfo
                 };
             }
 
@@ -114,7 +134,8 @@ public sealed class MipOracleSolver : IMcfSolver
                 mode,
                 solution.NodeCount,
                 solution.ObjectiveValue,
-                $"Бэкенд '{_backend.Name}' вернул Infeasible при непустых пулах в базовой модели: {solution.Message}");
+                $"Бэкенд '{_backend.Name}' вернул Infeasible при непустых пулах в базовой модели: {solution.Message}",
+                runInfo);
         }
 
         if (solution.Status is MipStatus.Unbounded or MipStatus.Unknown)
@@ -124,7 +145,8 @@ public sealed class MipOracleSolver : IMcfSolver
                 mode,
                 solution.NodeCount,
                 solution.ObjectiveValue,
-                $"Бэкенд '{_backend.Name}' вернул {solution.Status}: {solution.Message}");
+                $"Бэкенд '{_backend.Name}' вернул {solution.Status}: {solution.Message}",
+                runInfo);
         }
 
         if (solution.Values is null || solution.Values.Length != model.Variables.Count)
@@ -134,7 +156,8 @@ public sealed class MipOracleSolver : IMcfSolver
                 mode,
                 solution.NodeCount,
                 solution.ObjectiveValue,
-                $"Бэкенд '{_backend.Name}' вернул {solution.Status} без корректного вектора значений: {solution.Message}");
+                $"Бэкенд '{_backend.Name}' вернул {solution.Status} без корректного вектора значений: {solution.Message}",
+                runInfo);
         }
 
         var values = solution.Values;
@@ -161,7 +184,8 @@ public sealed class MipOracleSolver : IMcfSolver
                     mode,
                     solution.NodeCount,
                     solution.ObjectiveValue,
-                    $"MIP-решение содержит {positives} выбранных путей для спроса #{d} (ожидается ровно 1): {solution.Message}");
+                    $"MIP-решение содержит {positives} выбранных путей для спроса #{d} (ожидается ровно 1): {solution.Message}",
+                    runInfo);
             }
 
             assignment[d] = chosen;
@@ -175,9 +199,28 @@ public sealed class MipOracleSolver : IMcfSolver
             ? zValue
             : solution.ObjectiveValue is double objective && double.IsFinite(objective) ? objective : null;
 
-        bool provenOptimal = solution.Status == MipStatus.Optimal;
         double? bestBound = solution.BestBound is double bound && double.IsFinite(bound) ? bound : null;
+        double? objectiveForGap = solution.ObjectiveValue is double backendObjective && double.IsFinite(backendObjective)
+            ? backendObjective
+            : mluModel;
+
+        // ProvenOptimal только для optimal-статуса при relative_gap=0 и разрыве
+        // objective/best_bound в пределах канонических EpsAbs/EpsRel.
+        bool provenOptimal = solution.Status == MipStatus.Optimal
+            && mipOptions.RelativeGap == MipNumericalPolicy.TestRelativeGap
+            && MipNumericalPolicy.IsGapWithinTolerance(objectiveForGap, bestBound);
         double? lowerBound = provenOptimal ? mlu : bestBound;
+
+        string? message = solution.Message;
+        if (solution.Status == MipStatus.Optimal && !provenOptimal)
+        {
+            message = $"{message}; optimal status not accepted as proven: relative_gap={mipOptions.RelativeGap}, " +
+                      $"objective={objectiveForGap}, best_bound={bestBound}";
+        }
+
+        var resultRunInfo = provenOptimal || solution.Status != MipStatus.Optimal
+            ? runInfo
+            : runInfo with { TerminationReason = $"{runInfo.TerminationReason}:not_proven" };
 
         return new SolverResult(mlu, assignment, utilization, Feasible: mlu <= 1f)
         {
@@ -185,7 +228,8 @@ public sealed class MipOracleSolver : IMcfSolver
             ProvenOptimal = provenOptimal,
             LowerBound = lowerBound,
             MluModel = mluModel,
-            Message = solution.Message,
+            Message = message,
+            RunInfo = resultRunInfo,
             Stats = new SolverStats(
                 solution.NodeCount ?? 0,
                 BudgetExhausted: !provenOptimal,
@@ -196,12 +240,32 @@ public sealed class MipOracleSolver : IMcfSolver
         };
     }
 
+    private SolverRunInfo CreateRunInfo(
+        MipSolveOptions options,
+        int modelVariables,
+        int modelRows,
+        string terminationReason,
+        bool warmStartHintProvided)
+        => new(
+            Backend: _backend.Name,
+            Version: _backend.Version,
+            Threads: options.Threads,
+            TimeLimit: options.TimeLimit,
+            RelativeGap: options.RelativeGap,
+            EpsAbs: ModelTolerances.EpsAbs,
+            EpsRel: ModelTolerances.EpsRel,
+            ModelVariables: modelVariables,
+            ModelRows: modelRows,
+            TerminationReason: terminationReason,
+            WarmStartHintProvided: warmStartHintProvided);
+
     private static SolverResult UnknownResult(
         TimeSpan elapsed,
         BranchAndBoundMode? mode,
         long? nodeCount,
         double? objectiveValue,
-        string message)
+        string message,
+        SolverRunInfo runInfo)
         => new(float.PositiveInfinity, PathIndices: null, Utilization: null, Feasible: false)
         {
             Status = SolverStatus.Unknown,
@@ -209,6 +273,7 @@ public sealed class MipOracleSolver : IMcfSolver
             LowerBound = null,
             MluModel = objectiveValue,
             Message = message,
+            RunInfo = runInfo,
             Stats = new SolverStats(nodeCount ?? 0, BudgetExhausted: false, elapsed, mode)
         };
 }

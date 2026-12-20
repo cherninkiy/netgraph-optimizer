@@ -333,6 +333,52 @@ public class MipOracleSolverTests
         }
     }
 
+    [Fact]
+    public void Solve_FeasibleWithBestBound_MapsTimeLimitIncumbentAndLowerBound()
+    {
+        var instance = InstanceCatalog.Get("tiny-2").Instance;
+        var timeLimit = TimeSpan.FromMilliseconds(50);
+        var backend = new DelegateBackend(model =>
+        {
+            var (values, mlu) = FirstPathsSolution(instance, model);
+            return new MipSolution(
+                MipStatus.Feasible,
+                values,
+                ObjectiveValue: mlu,
+                BestBound: mlu * 0.5d,
+                NodeCount: 7,
+                TimeToFirstIncumbentMs: 12.5d,
+                Message: "time limit",
+                TerminationReason: "kTimeLimit");
+        });
+
+        var result = new MipOracleSolver(backend).Solve(instance, new McfSolverOptions
+        {
+            BranchAndBoundMode = BranchAndBoundMode.Unconstrained,
+            TimeLimit = timeLimit,
+            MaxDegreeOfParallelism = 1
+        });
+
+        Assert.True(SolutionValidator.Validate(instance, result).IsValid);
+        Assert.Equal(SolverStatus.Feasible, result.Status);
+        Assert.False(result.ProvenOptimal);
+        Assert.NotNull(result.LowerBound);
+        Assert.True(ModelTolerances.ApproximatelyEqual(result.LowerBound.Value, result.Mlu * 0.5d));
+        Assert.NotNull(result.MluModel);
+        Assert.True(ModelTolerances.ApproximatelyEqual(result.MluModel.Value, result.Mlu));
+        Assert.NotNull(result.Stats);
+        Assert.Equal(7, result.Stats.ExploredNodes);
+        Assert.True(result.Stats.BudgetExhausted);
+        Assert.Equal(12.5d, result.Stats.TimeToFirstIncumbentMs);
+        Assert.NotNull(result.RunInfo);
+        Assert.Equal(timeLimit, result.RunInfo.TimeLimit);
+        Assert.Equal(1, result.RunInfo.Threads);
+        Assert.Equal(0d, result.RunInfo.RelativeGap);
+        Assert.Equal("kTimeLimit", result.RunInfo.TerminationReason);
+        Assert.False(result.RunInfo.WarmStartHintProvided);
+        Assert.Contains("time limit", result.Message);
+    }
+
     private sealed class StubBackend : IMipBackend
     {
         private readonly MipSolution _solution;

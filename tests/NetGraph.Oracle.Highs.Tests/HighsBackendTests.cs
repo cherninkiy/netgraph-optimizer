@@ -11,6 +11,8 @@ public class HighsBackendTests
     {
         yield return new object[] { "tiny-1" };
         yield return new object[] { "tiny-2" };
+        yield return new object[] { "tiny-3" };
+        yield return new object[] { "tiny-4" };
         yield return new object[] { "small-1" };
     }
 

@@ -304,10 +304,18 @@ MIP-библиотек; проверка на linux-x64 (`Highs.Native`/CLI и O
 
 | Проверка | OR-Tools | HiGHS | Результат |
 |---|---|---|---|
-| Совпадение `#vars`/`#rows` и коэффициентов | — | — | — |
-| `tiny-*` == `ExhaustiveSolver` | — | — | — |
-| `control`: `OPT_pool`/incumbent и `LB` | — | — | — |
-| `time_limit`: статус, incumbent, `LB` | — | — | — |
+| Совпадение `#vars`/`#rows` и коэффициентов | общая `MipModel` (`MipModelBuilder`) | `MipModelBuilder` + MPS-экспорт из `MpsModelWriter` (тот же `McfInstance`/options) | **Предпроверка 4.2 выполнена:** точное совпадение переменных, границ, integrality, objective, строк, коэффициентов и RHS в `MipModelMpsEquivalenceTests` (3 конфигурации, вкл. latency/UP z/warm start) |
+| `tiny-*` == `ExhaustiveSolver` | SCIP 5/5, CBC 5/5 (`tiny-1..4`, `small-1`) | 5/5 (`tiny-1..4`, `small-1`) | **Предпроверка 4.2 выполнена:** `OPT_pool` совпадает в пределах eps, назначение валидно (`SolutionValidator`), warm start/`RunInfo` проверены |
+| `control`: `OPT_pool`/incumbent и `LB` | — | — | не выполнен (нужен прогон 4.3 в изолированных процессах) |
+| `time_limit`: статус, incumbent, `LB` | unit-маппинг `Feasible/BestBound` | unit-маппинг `Feasible/BestBound` | маппинг статуса/incumbent/best_bound и `RunInfo.TimeLimit`/`TerminationReason` проверен unit-тестом; реальный time limit на `control` — 4.3 |
+
+Статус предварительных проверок 4.2 (2026-12-18): спайк 3.5 завершён,
+подключение обоих бэкендов рабочее; общая модель и MPS эквивалентны по
+каноническому составу; на `tiny-*` оба бэкенда дают `OPT_pool`, совпадающий с
+`ExhaustiveSolver`, и проходят валидатор; извлечение статуса/incumbent/
+`best_bound`/`threads`/`time_limit`/`relative_gap`, наличие и отсутствие
+warm start проверены тестами. Прогон реальных лимитов времени/`control` и
+повторов — этап 4.3.
 
 ### Детально по сценариям
 

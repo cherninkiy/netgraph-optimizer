@@ -13,6 +13,8 @@ public class OrToolsBackendTests
         {
             yield return new object[] { solverType, "tiny-1" };
             yield return new object[] { solverType, "tiny-2" };
+            yield return new object[] { solverType, "tiny-3" };
+            yield return new object[] { solverType, "tiny-4" };
             yield return new object[] { solverType, "small-1" };
         }
     }

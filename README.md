@@ -2,15 +2,17 @@
 
 [![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests](https://github.com/cherninkiy/netgraph-optimizer/actions/workflows/build.yml/badge.svg?job=test)](https://github.com/cherninkiy/netgraph-optimizer/actions/workflows/build.yml)
+[![Tests](https://github.com/cherninkiy/netgraph-optimizer/actions/workflows/build.yml/badge.svg?job=build)](https://github.com/cherninkiy/netgraph-optimizer/actions/workflows/build.yml)
 
-Оптимизатор распределения трафика в SDN-сети: для каждого потока (flow) с требованиями по полосе и максимальной задержке находим путь так, чтобы ни один линк не был перегружен, а **максимальная утилизация канала (MLU)** была минимальной.
+Оптимизатор распределения трафика в SDN-сети: для каждого потока (flow) с требованиями по полосе и максимальной задержке выбираем путь из пула кандидатов так, чтобы минимизировать **максимальную утилизацию канала (MLU)**; `Feasible = (MLU <= 1)` — классификатор, а не жёсткое ограничение целевой функции (см. [docs/model.md](docs/model.md)).
 
 Это задача **Multi-Commodity Flow**, решаемая комбинацией:
 
 - **K-shortest paths (алгоритм Йена + Дейкстра)** — кандидаты путей; порядок по `Cost`, отсечение по `Latency` (`maxLatency`). A* пока только рассматривается;
 - **Beam Search** — последовательная эвристика (top-N частичных решений по MLU);
 - **Parallel Branch & Bound** — параллельный поиск с отсечением по текущему MLU и бюджетом узлов; оптимальность подтверждается только при завершении полного поиска;
+- **Точный оракул** — `ExhaustiveSolver` для малых инстансов и path-based MIP (`NetGraph.Oracle`) с адаптерами HiGHS (`Highs.Native`, основной) и OR-Tools SCIP/CBC (кросс-проверка);
+- **Harness сравнения** — `tools/NetGraph.Compare` с suite `mip-backends` (сравнение MIP-бэкендов) и `optimality-gap` (Beam/B&B/Exhaustive/MIP, gap и статусы);
 - **Граф в CSR-формате** — плоские массивы, обход соседей через `Span<int>` без аллокаций;
 - **PathPool** — переиспользование `int[]` в горячем цикле (минимум GC).
 
@@ -55,7 +57,15 @@ flowchart LR
     F --> CB[CandidateBuilder]
     CB --> SB[SequentialBeamSolver]
     CB --> PBB[ParallelBranchAndBoundSolver]
+    CB --> EX[ExhaustiveSolver]
+    CB --> MO[MipOracleSolver]
+    MO --> H[Highs.Native]
+    MO --> OT[OR-Tools SCIP/CBC]
     PBB --> DE[DotExporter]
+    SB --> CMP[NetGraph.Compare]
+    PBB --> CMP
+    EX --> CMP
+    MO --> CMP
 ```
 
 ---
@@ -71,6 +81,8 @@ flowchart LR
 | **Beam Search** | Последовательная эвристика, `beamWidth` лучших состояний, сортировка по MLU |
 | **Parallel B&B** | `Parallel.For` на первом уровне, отсечение по `Volatile.Read(ref _best)`, бюджет узлов |
 | **Span\<T\> для утилизаций** | Оценка MLU без аллокаций и копирований |
+| **MIP-оракул** | Единый `MipModelBuilder`/`MpsModelWriter` (y_{d,p}, z), `MipNumericalPolicy` (`Threads=1`, `RelativeGap=0`, допуски `EpsAbs`/`EpsRel`), `SolverRunInfo` |
+| **Изоляция native MIP** | Адаптеры `NetGraph.Oracle.OrTools`/`.Highs` и worker-проекты `NetGraph.Compare.*` разделены: OR-Tools runtime и `Highs.Native` поставляют несовместимые `highs.dll` |
 
 ---
 
@@ -84,17 +96,49 @@ flowchart LR
 | **Beam Search** | Последовательный обход спросов, `beamWidth` лучших состояний по MLU |
 | **Branch & Bound** | Параллельный, отсечение по нижней границе, бюджет узлов, rollback вместо копирования |
 | **Целевая функция** | Minimize MLU (Max Link Utilization) |
+| **Оракул и контракты** | `ExhaustiveSolver`, `NetGraph.Oracle` (`MipOracleSolver`, `MipModelBuilder`, `MpsModelWriter`, `IMipBackend`), `SolutionValidator`/`MluEvaluator` |
+
+---
+
+## Оракул и сравнение решателей
+
+- `src/NetGraph.Core/ExhaustiveSolver.cs` — точный managed-перебор по пулу
+  кандидатов (для `tiny-*` и контроля оракула).
+- `src/NetGraph.Oracle` — модель, солвер, численная политика и контракты MIP без
+  native-пакетов; адаптеры вынесены в `src/NetGraph.Oracle.Highs`
+  (`Highs.Native`, основной бэкенд) и `src/NetGraph.Oracle.OrTools`
+  (SCIP/CBC, кросс-проверка/запасной путь).
+- `tools/NetGraph.Compare` — CLI/оркестратор:
+  - `--suite mip-backends` — сравнение OR-Tools и HiGHS через изолированные
+    worker-процессы (`tools/NetGraph.Compare.OrTools`, `.Highs`);
+  - `--suite optimality-gap` — матрица Beam/B&B/Exhaustive/MIP с `OPT_pool`,
+    `GapToOpt_pool`, `GapToLB`, статусами и временем.
+  - `--export <dir>` создаёт каталог `<dir>-YYYYMMDD-HHMMSS/` с Markdown/CSV.
+
+Подробности и фактические результаты:
+[mip-backend-bench.md](docs/mip-backend-bench.md),
+[optimality-gap-bench.md](docs/optimality-gap-bench.md).
 
 ---
 
 ## Структура
 
 ```
-src/NetGraph.Core              # граф (CSR), k-путей, солверы, экспорт в DOT
-src/NetGraph.Cli               # демо: генерация сети + запуск солверов + graph.dot
-tests/NetGraph.Tests           # xunit: корректность графа, путей, солверов
-benchmarks/NetGraph.Benchmarks # BenchmarkDotNet: Sequential vs Parallel B&B
-docs/                          # модель задачи, планы экспериментов и материалы проекта
+src/NetGraph.Core                 # граф (CSR), k-путей, Beam/B&B, Exhaustive, валидатор, MPS
+src/NetGraph.Cli                  # демо: генерация сети + запуск солверов + graph.dot
+src/NetGraph.Oracle               # MIP-модель/оракул/политика без native-пакетов
+src/NetGraph.Oracle.OrTools       # адаптер OR-Tools (SCIP/CBC)
+src/NetGraph.Oracle.Highs         # адаптер HiGHS (Highs.Native)
+tools/NetGraph.Compare            # CLI/оркестратор сравнения (suites mip-backends/optimality-gap)
+tools/NetGraph.Compare.Common     # DTO и общий worker одного замера
+tools/NetGraph.Compare.OrTools    # изолированный worker OR-Tools
+tools/NetGraph.Compare.Highs      # изолированный worker HiGHS
+tests/NetGraph.Tests              # managed xunit: граф, пути, солверы, инварианты
+tests/NetGraph.Oracle.Tests       # модель/оракул/worker/cross-backend (Category=Oracle)
+tests/NetGraph.Oracle.OrTools.Tests # SCIP/CBC adapter-тесты (Category=Oracle)
+tests/NetGraph.Oracle.Highs.Tests # HiGHS adapter-тесты (Category=Oracle)
+benchmarks/NetGraph.Benchmarks    # BenchmarkDotNet: Beam/B&B микробенчмарки
+docs/                             # модель задачи, отчёты экспериментов и планы
 ```
 
 ---
@@ -102,15 +146,39 @@ docs/                          # модель задачи, планы эксп�
 ## Как запустить
 
 ```bash
+# Сборка solution (включает Oracle- и Compare-проекты)
+dotnet build NetGraph.slnx -c Release
+
+# Основные managed-тесты (без native MIP)
+dotnet test tests/NetGraph.Tests/NetGraph.Tests.csproj -c Release
+
+# Oracle-тесты с MIP: по одному native-пакету на процесс/проект
+dotnet test tests/NetGraph.Oracle.Tests/NetGraph.Oracle.Tests.csproj -c Release --filter "Category=Oracle"
+dotnet test tests/NetGraph.Oracle.OrTools.Tests/NetGraph.Oracle.OrTools.Tests.csproj -c Release --filter "Category=Oracle"
+dotnet test tests/NetGraph.Oracle.Highs.Tests/NetGraph.Oracle.Highs.Tests.csproj -c Release --filter "Category=Oracle"
+
 # Демо-запуск
 dotnet run --project src/NetGraph.Cli -c Release -- 50 120 60 5 8 42
 # аргументы: [узлы] [доп. рёбра] [потоки] [k путей] [beam width] [seed]
 
-# Тесты
-dotnet test
-
-# Бенчмарки
+# Микробенчмарки BenchmarkDotNet
 dotnet run --project benchmarks/NetGraph.Benchmarks -c Release
+
+# Сравнение MIP-бэкендов (worker-процессы; export с timestamp-суффиксом)
+dotnet run --project tools/NetGraph.Compare -c Release -- \
+  --suite mip-backends --scenario tiny-1 --backends highs-native \
+  --time-limit 60s --repeats 1 --no-warmup \
+  --export artifacts/oracle-compare/mip-backends
+
+# Сравнение эвристик и MIP по optimality gap
+dotnet run --project tools/NetGraph.Compare -c Release -- \
+  --suite optimality-gap --scenario tiny-1 --repeats 1 \
+  --export artifacts/oracle-compare/optimality-gap
+
+# Полная матрица optimality-gap по всем сценариям InstanceCatalog
+dotnet run --project tools/NetGraph.Compare -c Release -- \
+  --suite optimality-gap --all --repeats 1 \
+  --export artifacts/oracle-compare/optimality-gap
 ```
 
 Визуализация результата:
@@ -123,7 +191,10 @@ dot -Tpng graph.dot -o network.png
 
 ## Результаты бенчмарков
 
-Заполняется по выводу BenchmarkDotNet (`dotnet run --project benchmarks/NetGraph.Benchmarks -c Release`):
+### Микробенчмарки Beam/B&B (BenchmarkDotNet)
+
+Архивный прогон `dotnet run --project benchmarks/NetGraph.Benchmarks -c Release`
+(до добавления MIP-оракула и `optimality-gap` harness):
 
 | Method | Mean | Error | StdDev | Median | Ratio | RatioSD | Gen0 | Gen1 | Allocated | Alloc Ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -138,9 +209,10 @@ dot -Tpng graph.dot -o network.png
 
 Отчёт BenchmarkDotNet создан на Windows 10, Ryzen 7 4800H, .NET 10.0.11.
 Значения характеризуют только этот прогон и могут отличаться от результатов на
-другом CPU/ОС.
-
-Скриншоты профилировщика (dotMemory / PerfView) — в `docs/`.
+другом CPU/ОС. Эти микробенчмарки не заменяют сравнение качества/`gap` и
+MIP-бэкендов — актуальные фактические результаты см. в
+[optimality-gap-bench.md](docs/optimality-gap-bench.md) и
+[mip-backend-bench.md](docs/mip-backend-bench.md).
 
 ### Планы экспериментов
 
@@ -183,37 +255,28 @@ Layered Beam, A*, scratch-буферы и т.п.) пока остаются пр
 
 ### Рекомендуемый порядок реализации и тестирования
 
-1. **Зафиксировать семантику задачи.** Определить целевую функцию, когда
-   решение считается допустимым, и что означает ограничение MLU `<= 1`.
-   Для поиска путей отдельно определить назначение `Cost`, `Latency` и
-   `maxLatency`. Без этого алгоритмы могут решать разные задачи.
-2. **Добавить тестовый оракул для малых экземпляров.** Полным перебором
-   проверить минимальный MLU там, где пространство вариантов невелико.
-   Дополнить независимой проверкой назначения, ограничений ёмкости и
-   пересчёта MLU через `MluEvaluator`.
-3. **Закрепить поведение существующих алгоритмов.** Тестами проверить
-   Layered Beam при `beamWidth = 1` и обычной ширине, а также Branch & Bound
-   с явными настройками. Сравнить с оракулом на малых случаях и зафиксировать
-   поведение при нехватке кандидатов и исчерпании бюджета.
-4. **Снять baseline до новых алгоритмов.** На одинаковых заранее построенных
-   кандидатах измерить Beam ширины 1 и несколько фиксированных ширин, затем
-   Branch & Bound. Записать качество, время, число раскрытых состояний,
-   аллокации и параметры параллелизма.
-5. **Реализовать Bounded Best-First.** Сначала определить приоритет,
-   детерминированное разрешение равенств, политику переполнения фронта и
-   завершение. Добавить тесты на малых графах, сравнить качество с оракулом,
-   затем включить в те же бенчмарки.
-6. **Отдельно проверить shortest-path поиск.** После фиксации весовой
-   семантики сравнить Дейкстру и A* на корректности кратчайшего пути,
-   top-k кандидатов и ограничений задержки; отдельно измерить подготовку
-   эвристики и end-to-end построение кандидатов.
-7. **Только после выбора репрезентативного варианта измерять память.**
-   Сравнить PathPool, ArrayPool и arena на одинаковой реализации/нагрузке,
-   сохраняя тесты корректности и проверяя жизненный цикл буферов.
-8. **Решение о production-внедрении принимать по результатам.** Повторить
-   устойчивые прогоны на нескольких заранее заданных сценариях; документировать
-   ограничения и не менять production-поведение только на основании
-   синтетического бенчмарка.
+Статус по состоянию на этап 7:
+
+1. **[выполнено]** Зафиксировать семантику задачи (`docs/model.md`): целевая
+   функция, допустимость, `MLU <= 1`, раздельные `Cost`/`Latency`.
+2. **[выполнено]** Добавить тестовый оракул для малых экземпляров:
+   `ExhaustiveSolver`, MIP-оракул `NetGraph.Oracle`, независимый
+   `SolutionValidator`/`MluEvaluator`.
+3. **[выполнено]** Закрепить поведение существующих алгоритмов:
+   `TinyInstanceTests`, `SolverInvariantTests`, Oracle-тесты (включая
+   `overload`/пустой пул/time limit).
+4. **[выполнено]** Снять baseline до новых алгоритмов: фактический прогон
+   `optimality-gap` (Beam 1/8/32, B&B с бюджетами/режимами, Exhaustive, MIP);
+   результаты и `gap` — в [optimality-gap-bench.md](docs/optimality-gap-bench.md).
+5. **[предложение]** Реализовать Bounded Best-First (приоритет, tie-breaking,
+   ограничение фронта, завершение, тесты, сравнение с оракулом и включение в
+   бенчмарки).
+6. **[предложение]** Отдельно проверить shortest-path поиск (Дейкстра vs A*).
+7. **[предложение]** После выбора репрезентативного варианта измерять память
+   (PathPool/ArrayPool/arena).
+8. **[решение по результатам]** Повторить устойчивые прогоны на фиксированных
+   сценариях, документировать ограничения и не менять production-поведение
+   только на основании синтетического бенчмарка.
 
 ---
 
@@ -222,6 +285,11 @@ Layered Beam, A*, scratch-буферы и т.п.) пока остаются пр
 - **.NET 10 SDK** (или .NET 10 Runtime)
 - **Graphviz** — для визуализации (`dot -Tpng graph.dot -o network.png`)
 - **BenchmarkDotNet** — подтягивается через NuGet
+- **MIP-пакеты** — `Highs.Native` и `Google.OrTools` подтягиваются через NuGet
+  для Oracle/Compare-проектов; основной CI (`build`) тестирует только
+  `NetGraph.Tests`, отдельная job `oracle` — `Category=Oracle`
+- **HiGHS CLI** (опционально) — только для внешнего MPS CLI-теста; при
+  отсутствии бинарника тест печатает причину пропуска
 
 ---
 

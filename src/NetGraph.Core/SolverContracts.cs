@@ -139,7 +139,8 @@ public sealed record SolverRunInfo(
     int ModelVariables,
     int ModelRows,
     string TerminationReason,
-    bool WarmStartHintProvided = false);
+    bool WarmStartHintProvided = false,
+    double? SolveWallTimeMs = null);
 
 /// <summary>
 /// Результат солвера: MLU, назначение путей по спросам (в исходном порядке Demands)

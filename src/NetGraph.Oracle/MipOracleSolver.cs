@@ -95,7 +95,9 @@ public sealed class MipOracleSolver : IMcfSolver
         });
         bool warmStartHintProvided = model.SolutionHint is not null;
 
+        var solveStopwatch = Stopwatch.StartNew();
         var solution = _backend.Solve(model, mipOptions);
+        solveStopwatch.Stop();
         string terminationReason = string.IsNullOrWhiteSpace(solution.TerminationReason)
             ? solution.Status.ToString()
             : solution.TerminationReason!;
@@ -104,7 +106,8 @@ public sealed class MipOracleSolver : IMcfSolver
             model.Variables.Count,
             model.Rows.Count,
             terminationReason,
-            warmStartHintProvided);
+            warmStartHintProvided,
+            solveStopwatch.Elapsed.TotalMilliseconds);
 
         if (solution.Status == MipStatus.Infeasible)
         {
@@ -245,7 +248,8 @@ public sealed class MipOracleSolver : IMcfSolver
         int modelVariables,
         int modelRows,
         string terminationReason,
-        bool warmStartHintProvided)
+        bool warmStartHintProvided,
+        double? solveWallTimeMs = null)
         => new(
             Backend: _backend.Name,
             Version: _backend.Version,
@@ -257,7 +261,8 @@ public sealed class MipOracleSolver : IMcfSolver
             ModelVariables: modelVariables,
             ModelRows: modelRows,
             TerminationReason: terminationReason,
-            WarmStartHintProvided: warmStartHintProvided);
+            WarmStartHintProvided: warmStartHintProvided,
+            SolveWallTimeMs: solveWallTimeMs);
 
     private static SolverResult UnknownResult(
         TimeSpan elapsed,

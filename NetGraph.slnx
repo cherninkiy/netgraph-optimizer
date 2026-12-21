@@ -9,6 +9,12 @@
     <Project Path="src/NetGraph.Oracle.OrTools/NetGraph.Oracle.OrTools.csproj" />
     <Project Path="src/NetGraph.Oracle.Highs/NetGraph.Oracle.Highs.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/NetGraph.Compare/NetGraph.Compare.csproj" />
+    <Project Path="tools/NetGraph.Compare.Common/NetGraph.Compare.Common.csproj" />
+    <Project Path="tools/NetGraph.Compare.Highs/NetGraph.Compare.Highs.csproj" />
+    <Project Path="tools/NetGraph.Compare.OrTools/NetGraph.Compare.OrTools.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NetGraph.Tests/NetGraph.Tests.csproj" />
   </Folder>

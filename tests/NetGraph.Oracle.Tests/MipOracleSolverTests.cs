@@ -208,6 +208,8 @@ public class MipOracleSolverTests
         Assert.Equal(backend.LastModel.Rows.Count, run.ModelRows);
         Assert.Equal("OPTIMAL", run.TerminationReason);
         Assert.False(run.WarmStartHintProvided);
+        Assert.NotNull(run.SolveWallTimeMs);
+        Assert.True(run.SolveWallTimeMs >= 0d);
     }
 
     [Fact]

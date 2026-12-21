@@ -24,6 +24,7 @@ internal static class ComparisonRunner
         public SolverKind Kind { get; init; }
         public string Solver { get; init; } = string.Empty;
         public string Variant { get; init; } = string.Empty;
+        public string? Role { get; init; }
         public string? Backend { get; init; }
         public string? Mode { get; init; }
         public long? Budget { get; init; }
@@ -81,8 +82,9 @@ internal static class ComparisonRunner
             }
         }
 
-        string markdown = ComparisonReportWriter.RenderMarkdown(rows);
-        string csv = ComparisonReportWriter.RenderCsv(rows);
+        var rowsWithGaps = AddGapMetrics(rows);
+        string markdown = ComparisonReportWriter.RenderMarkdown(rowsWithGaps);
+        string csv = ComparisonReportWriter.RenderCsv(rowsWithGaps);
         stdout.WriteLine(markdown);
 
         if (!string.IsNullOrWhiteSpace(options.ExportDirectory))
@@ -226,6 +228,7 @@ internal static class ComparisonRunner
             Kind = SolverKind.Mip,
             Solver = "mip",
             Variant = $"{backend},tl={FormatSeconds(timeLimitSeconds)}s",
+            Role = note,
             Backend = backend,
             Mode = BranchAndBoundMode.Unconstrained.ToString(),
             Threads = threads,
@@ -279,6 +282,87 @@ internal static class ComparisonRunner
         => scenarioId.StartsWith("tiny-", StringComparison.Ordinal)
             || scenarioId.StartsWith("small-", StringComparison.Ordinal);
 
+    private static List<ComparisonRow> AddGapMetrics(IReadOnlyList<ComparisonRow> rows)
+    {
+        var optByScenario = new Dictionary<string, (double? OptPool, string? Source)>(StringComparer.Ordinal);
+        foreach (var group in rows.GroupBy(r => r.ScenarioId, StringComparer.Ordinal))
+        {
+            var optRow = SelectOptRow(group);
+            double? optPool = optRow?.Mlu is double m && double.IsFinite(m) ? m : null;
+            string? source = optRow is null ? null : $"{optRow.Solver}/{optRow.Variant}";
+            optByScenario[group.Key] = (optPool, source);
+        }
+
+        var result = new List<ComparisonRow>(rows.Count);
+        foreach (var row in rows)
+        {
+            optByScenario.TryGetValue(row.ScenarioId, out var optInfo);
+            double? gapToOpt = null;
+            if (optInfo.OptPool is double opt && opt > 0d && IsValidGapRow(row) && row.Mlu is double mlu)
+                gapToOpt = RelativeGapOrZero(mlu, opt);
+
+            double? gapToLb = null;
+            if (IsValidGapRow(row) && row.Mlu is double mluForLb && row.LowerBound is double lb)
+                gapToLb = RelativeGapOrZero(mluForLb, lb);
+
+            result.Add(row with
+            {
+                OptPool = optInfo.OptPool,
+                OptPoolSource = optInfo.Source,
+                GapToOptPool = gapToOpt,
+                GapToLowerBound = gapToLb
+            });
+        }
+        return result;
+    }
+
+    private static ComparisonRow? SelectOptRow(IEnumerable<ComparisonRow> scenarioRows)
+    {
+        return scenarioRows
+            .Where(r => IsValidGapRow(r) && r.ProvenOptimal
+                && r.Mlu is double m && double.IsFinite(m))
+            .OrderBy(OptPriority)
+            .ThenBy(r => r.Mlu)
+            .FirstOrDefault();
+    }
+
+    private static int OptPriority(ComparisonRow row)
+    {
+        if (string.Equals(row.Solver, "exhaustive", StringComparison.Ordinal)) return 0;
+        if (string.Equals(row.Solver, "mip", StringComparison.Ordinal)
+            && string.Equals(row.Role, "role=primary", StringComparison.OrdinalIgnoreCase))
+        {
+            return 1;
+        }
+        if (string.Equals(row.Solver, "mip", StringComparison.Ordinal)) return 2;
+        return 3;
+    }
+
+    private static bool IsValidGapRow(ComparisonRow row)
+        => row.GapEligible
+            && row.Error is null
+            && !row.Skipped
+            && string.Equals(row.Validation, "ok", StringComparison.Ordinal)
+            && row.Mlu is double m
+            && double.IsFinite(m);
+
+    private static double? RelativeGapOrZero(double value, double reference)
+    {
+        if (!double.IsFinite(value) || !double.IsFinite(reference)) return null;
+        if (reference > 0d)
+        {
+            double raw = (value - reference) / reference;
+            double tolerance = ModelTolerances.EpsAbs
+                + ModelTolerances.EpsRel * Math.Max(Math.Abs(value), Math.Abs(reference));
+            if (raw < 0d && Math.Abs(value - reference) <= tolerance)
+                return 0d;
+            return raw;
+        }
+        if (reference == 0d && Math.Abs(value) <= ModelTolerances.EpsAbs)
+            return 0d;
+        return null;
+    }
+
     private static ComparisonRow RunManaged(
         SolverConfig config, string scenarioId, McfInstance instance, int repeat)
     {
@@ -315,6 +399,7 @@ internal static class ComparisonRunner
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Role = config.Role,
             Backend = null,
             Version = null,
             Mode = config.Mode,
@@ -332,9 +417,12 @@ internal static class ComparisonRunner
             ModelVariables = null,
             ModelRows = null,
             ElapsedMs = sw.Elapsed.TotalMilliseconds,
+            TimeToFirstIncumbentMs = Finite(result.Stats?.TimeToFirstIncumbentMs),
+            TimeToProofMs = Finite(result.Stats?.TimeToProofMs),
             ExploredNodes = result.Stats?.ExploredNodes,
             BudgetExhausted = result.Stats?.BudgetExhausted,
             GapEligible = config.GapEligible,
+            Allocations = "n/a",
             Validation = validation.IsValid ? "ok" : validation.ToString(),
             Notes = config.Note
         };
@@ -426,6 +514,7 @@ internal static class ComparisonRunner
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Role = config.Role,
             Backend = m.Backend,
             Version = m.Version,
             Mode = config.Mode,
@@ -443,9 +532,12 @@ internal static class ComparisonRunner
             ModelVariables = m.ModelVariables,
             ModelRows = m.ModelRows,
             ElapsedMs = Finite(m.SolveMs) ?? Finite(m.EndToEndMs),
+            TimeToFirstIncumbentMs = Finite(m.TimeToFirstIncumbentMs),
+            TimeToProofMs = Finite(m.TimeToProofMs),
             ExploredNodes = null,
             BudgetExhausted = null,
             GapEligible = config.GapEligible,
+            Allocations = "n/a",
             Validation = m.ValidationOk ? "ok" : (m.ValidationReport ?? "invalid"),
             Notes = notes
         };
@@ -459,6 +551,7 @@ internal static class ComparisonRunner
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Role = config.Role,
             Backend = config.Backend,
             Mode = config.Mode,
             Budget = config.Budget,
@@ -466,6 +559,7 @@ internal static class ComparisonRunner
             TimeLimitSeconds = config.TimeLimitSeconds,
             RelativeGap = config.RelativeGap,
             GapEligible = false,
+            Allocations = "n/a",
             Skipped = true,
             SkipReason = reason,
             Validation = "skipped",
@@ -480,6 +574,7 @@ internal static class ComparisonRunner
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Role = config.Role,
             Backend = config.Backend,
             Mode = config.Mode,
             Budget = config.Budget,
@@ -487,6 +582,7 @@ internal static class ComparisonRunner
             TimeLimitSeconds = config.TimeLimitSeconds,
             RelativeGap = config.RelativeGap,
             GapEligible = false,
+            Allocations = "n/a",
             Error = error,
             Validation = "error",
             Notes = config.Note

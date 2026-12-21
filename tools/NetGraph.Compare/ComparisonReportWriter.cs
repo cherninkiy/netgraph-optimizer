@@ -189,7 +189,7 @@ internal static class ComparisonReportWriter
 
     private static string CsvText(string? value) => value ?? string.Empty;
     private static string CsvBool(bool value) => value ? "true" : "false";
-    private static string CsvBool(bool? value) => value?.ToString() ?? string.Empty;
+    private static string CsvBool(bool? value) => value is bool b ? (b ? "true" : "false") : string.Empty;
     private static string CsvInt(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
     private static string CsvInt(int value) => value.ToString(CultureInfo.InvariantCulture);
     private static string CsvLong(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;

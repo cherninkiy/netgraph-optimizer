@@ -11,6 +11,7 @@ internal sealed record ComparisonCliOptions
     public IReadOnlyList<string> Scenarios { get; init; } = Array.Empty<string>();
     public int Repeats { get; init; } = 1;
     public string MipBackend { get; init; } = "highs-native";
+    public string MipCrossCheckBackend { get; init; } = "auto";
     public double MipTimeLimitSeconds { get; init; } = 60d;
     public int MipThreads { get; init; } = 1;
     public double RelativeGap { get; init; }
@@ -24,6 +25,7 @@ internal sealed record ComparisonCliOptions
         var scenarios = new List<string>();
         int repeats = 1;
         string mipBackend = "highs-native";
+        string mipCrossCheckBackend = "auto";
         double mipTimeLimit = 60d;
         int mipThreads = 1;
         double relativeGap = 0d;
@@ -56,6 +58,9 @@ internal sealed record ComparisonCliOptions
                     break;
                 case "--mip-backend":
                     mipBackend = NextValue().Trim();
+                    break;
+                case "--mip-cross-backend":
+                    mipCrossCheckBackend = NextValue().Trim();
                     break;
                 case "--mip-time-limit":
                     mipTimeLimit = ParseSeconds(NextValue());
@@ -99,12 +104,22 @@ internal sealed record ComparisonCliOptions
                 $"Неизвестный backend '{mipBackend}'. Поддерживаются: {string.Join(", ", MipBenchCliOptions.SupportedBackends)}.");
         }
 
+        bool crossValid = string.Equals(mipCrossCheckBackend, "auto", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mipCrossCheckBackend, "none", StringComparison.OrdinalIgnoreCase)
+            || MipBenchCliOptions.SupportedBackends.Contains(mipCrossCheckBackend, StringComparer.Ordinal);
+        if (!crossValid)
+        {
+            throw new ArgumentException(
+                $"Неизвестный cross-check backend '{mipCrossCheckBackend}'. Поддерживаются: auto, none, {string.Join(", ", MipBenchCliOptions.SupportedBackends)}.");
+        }
+
         return new ComparisonCliOptions
         {
             Suite = SuiteName,
             Scenarios = all ? Array.Empty<string>() : scenarios.Distinct(StringComparer.Ordinal).ToArray(),
             Repeats = repeats,
             MipBackend = mipBackend,
+            MipCrossCheckBackend = mipCrossCheckBackend.ToLowerInvariant(),
             MipTimeLimitSeconds = mipTimeLimit,
             MipThreads = mipThreads,
             RelativeGap = relativeGap,
@@ -127,7 +142,8 @@ internal sealed record ComparisonCliOptions
           --scenario <id[,id]>       выбранные сценарии (можно повторять)
           --repeats N                число повторов (по умолчанию 1)
           --mip-backend <name>       backend MIP (по умолчанию highs-native)
-          --mip-time-limit <v>       лимит MIP (60s/число/ms; по умолчанию 60s)
+          --mip-cross-backend <name> второй backend для tiny-*/small-* (auto/none/имя; по умолчанию auto)
+          --mip-time-limit <v>       лимит MIP (60s/число/ms; по умолчанию 60s; 5s LB-кривая добавляется отдельно)
           --mip-threads N            потоков MIP (по умолчанию 1)
           --relative-gap G           относительный gap MIP (по умолчанию 0)
           --export <dir>             записать optimality-gap.csv и .md

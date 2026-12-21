@@ -13,8 +13,8 @@ internal static class ComparisonReportWriter
         sb.AppendLine();
         sb.AppendLine($"Rows: {rows.Count} (включая skipped/errors). Время — миллисекунды.");
         sb.AppendLine();
-        sb.AppendLine("| Scenario | Solver | Variant | Mode | Budget | Threads | Status | Feasible | ProvenOptimal | Mlu | LowerBound | ElapsedMs | ExploredNodes | BudgetExhausted | Validation | Notes |");
-        sb.AppendLine("|---|---|---|---|---:|---:|---|---|---:|---:|---:|---:|---:|---|---|---|");
+        sb.AppendLine("| Scenario | Repeat | Solver | Variant | Backend | Version | Mode | Budget | Threads | TimeLimitS | RelGap | Status | Feasible | ProvenOptimal | Mlu | MluModel | Incumbent | LowerBound | Vars | Rows | ElapsedMs | ExploredNodes | BudgetExhausted | GapEligible | Validation | Notes |");
+        sb.AppendLine("|---|---:|---|---|---|---|---|---:|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|");
 
         foreach (var r in rows)
         {
@@ -22,19 +22,29 @@ internal static class ComparisonReportWriter
             sb.AppendLine(string.Join(" | ", new[]
             {
                 "| " + Md(r.ScenarioId),
+                r.RepeatIndex.ToString(CultureInfo.InvariantCulture),
                 Md(r.Solver),
                 Md(r.Variant),
+                Md(r.Backend),
+                Md(r.Version),
                 Md(r.Mode),
                 Md(Format(r.Budget)),
                 r.Threads?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                Md(Format(r.TimeLimitSeconds)),
+                Md(Format(r.RelativeGap)),
                 Md(r.Status),
                 r.Feasible ? "true" : "false",
                 r.ProvenOptimal ? "true" : "false",
                 Md(Format(r.Mlu)),
+                Md(Format(r.MluModel)),
+                Md(Format(r.IncumbentMlu)),
                 Md(Format(r.LowerBound)),
+                r.ModelVariables?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                r.ModelRows?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
                 Md(Format(r.ElapsedMs)),
                 r.ExploredNodes?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
                 r.BudgetExhausted is bool b ? (b ? "true" : "false") : string.Empty,
+                r.GapEligible ? "true" : "false",
                 Md(r.Validation),
                 Md(notes)
             }) + " |");
@@ -47,10 +57,12 @@ internal static class ComparisonReportWriter
     {
         string[] header =
         [
-            "scenario", "repeat", "solver", "variant", "mode", "budget", "threads",
-            "status", "feasible", "proven_optimal", "mlu", "lower_bound",
-            "elapsed_ms", "explored_nodes", "budget_exhausted", "validation",
-            "notes", "skipped", "skip_reason", "error"
+            "scenario", "repeat", "solver", "variant", "backend", "version", "mode",
+            "budget", "threads", "time_limit_s", "relative_gap",
+            "status", "feasible", "proven_optimal", "mlu", "mlu_model", "incumbent_mlu",
+            "lower_bound", "model_variables", "model_rows",
+            "elapsed_ms", "explored_nodes", "budget_exhausted", "gap_eligible",
+            "validation", "notes", "skipped", "skip_reason", "error"
         ];
         var sb = new StringBuilder();
         sb.AppendLine(string.Join(",", header.Select(EscapeCsv)));
@@ -62,17 +74,26 @@ internal static class ComparisonReportWriter
                 CsvInt(r.RepeatIndex),
                 CsvText(r.Solver),
                 CsvText(r.Variant),
+                CsvText(r.Backend),
+                CsvText(r.Version),
                 CsvText(r.Mode),
                 CsvLong(r.Budget),
                 CsvInt(r.Threads),
+                CsvDouble(r.TimeLimitSeconds),
+                CsvDouble(r.RelativeGap),
                 CsvText(r.Status),
                 CsvBool(r.Feasible),
                 CsvBool(r.ProvenOptimal),
                 CsvDouble(r.Mlu),
+                CsvDouble(r.MluModel),
+                CsvDouble(r.IncumbentMlu),
                 CsvDouble(r.LowerBound),
+                CsvInt(r.ModelVariables),
+                CsvInt(r.ModelRows),
                 CsvDouble(r.ElapsedMs),
                 CsvLong(r.ExploredNodes),
                 CsvBool(r.BudgetExhausted),
+                CsvBool(r.GapEligible),
                 CsvText(r.Validation),
                 CsvText(BuildNotes(r)),
                 CsvBool(r.Skipped),

@@ -24,17 +24,21 @@ internal static class ComparisonRunner
         public SolverKind Kind { get; init; }
         public string Solver { get; init; } = string.Empty;
         public string Variant { get; init; } = string.Empty;
+        public string? Backend { get; init; }
         public string? Mode { get; init; }
         public long? Budget { get; init; }
         public int? Threads { get; init; }
+        public double? TimeLimitSeconds { get; init; }
+        public double? RelativeGap { get; init; }
         public int? BeamWidth { get; init; }
         public BranchAndBoundMode? BnbMode { get; init; }
+        public bool GapEligible { get; init; } = true;
         public string? Note { get; init; }
     }
 
     private static readonly int[] BeamWidths = [1, 8, 32];
     private static readonly long[] BnbBudgets = [10_000, 100_000, 1_000_000, 10_000_000];
-    private const long ParallelBnbBudget = 1_000_000;
+    private const double SmallMipTimeLimitSeconds = 5d;
 
     public static async Task<int> RunAsync(ComparisonCliOptions options, TextWriter stdout)
     {
@@ -45,7 +49,7 @@ internal static class ComparisonRunner
         }
 
         var selectedScenarios = ResolveScenarios(options);
-        WorkerInvoker? mipWorker = null;
+        var mipWorkers = new Dictionary<string, WorkerInvoker>(StringComparer.Ordinal);
         var rows = new List<ComparisonRow>();
 
         for (int repeat = 0; repeat < options.Repeats; repeat++)
@@ -53,14 +57,20 @@ internal static class ComparisonRunner
             foreach (var scenario in selectedScenarios)
             {
                 var configs = BuildConfigs(scenario, options);
+                ValidateConfigs(configs);
                 for (int offset = 0; offset < configs.Count; offset++)
                 {
                     var config = configs[(offset + repeat) % configs.Count];
                     ComparisonRow row;
                     if (config.Kind == SolverKind.Mip)
                     {
-                        mipWorker ??= WorkerInvoker.Create(options.MipBackend);
-                        row = await RunMipAsync(options, config, scenario.Id, repeat, mipWorker);
+                        string backend = config.Backend ?? options.MipBackend;
+                        if (!mipWorkers.TryGetValue(backend, out var worker))
+                        {
+                            worker = WorkerInvoker.Create(backend);
+                            mipWorkers[backend] = worker;
+                        }
+                        row = await RunMipAsync(config, scenario.Id, repeat, worker);
                     }
                     else
                     {
@@ -122,32 +132,50 @@ internal static class ComparisonRunner
             });
         }
 
+        int parallelThreads = Math.Max(1, Environment.ProcessorCount);
         foreach (long budget in BnbBudgets)
         {
             configs.Add(new SolverConfig
             {
                 Kind = SolverKind.Bnb,
                 Solver = "bnb",
-                Variant = $"budget={budget}",
+                Variant = $"budget={budget},threads=1",
                 Mode = BranchAndBoundMode.Unconstrained.ToString(),
                 Budget = budget,
                 Threads = 1,
                 BnbMode = BranchAndBoundMode.Unconstrained
             });
+            configs.Add(new SolverConfig
+            {
+                Kind = SolverKind.Bnb,
+                Solver = "bnb",
+                Variant = $"budget={budget},threads=proc",
+                Mode = BranchAndBoundMode.Unconstrained.ToString(),
+                Budget = budget,
+                Threads = parallelThreads,
+                BnbMode = BranchAndBoundMode.Unconstrained,
+                Note = "parallel: MaxDegreeOfParallelism=ProcessorCount; non-deterministic"
+            });
         }
 
-        int parallelThreads = Math.Max(1, Environment.ProcessorCount);
-        configs.Add(new SolverConfig
+        if (ShouldIncludeConstrained(scenario))
         {
-            Kind = SolverKind.Bnb,
-            Solver = "bnb",
-            Variant = $"budget={ParallelBnbBudget},threads=proc",
-            Mode = BranchAndBoundMode.Unconstrained.ToString(),
-            Budget = ParallelBnbBudget,
-            Threads = parallelThreads,
-            BnbMode = BranchAndBoundMode.Unconstrained,
-            Note = "parallel: MaxDegreeOfParallelism=ProcessorCount; non-deterministic"
-        });
+            foreach (long budget in BnbBudgets)
+            {
+                configs.Add(new SolverConfig
+                {
+                    Kind = SolverKind.Bnb,
+                    Solver = "bnb",
+                    Variant = $"budget={budget},mode=Constrained",
+                    Mode = BranchAndBoundMode.Constrained.ToString(),
+                    Budget = budget,
+                    Threads = 1,
+                    BnbMode = BranchAndBoundMode.Constrained,
+                    GapEligible = false,
+                    Note = "Constrained: only feasible instances; excluded from gap to MIP/Beam; not for overload"
+                });
+            }
+        }
 
         if (TryComputeCombinations(scenario.Instance.Candidates, out long combinations)
             && combinations <= ExhaustiveSolver.DefaultMaxCombinations)
@@ -157,21 +185,99 @@ internal static class ComparisonRunner
                 Kind = SolverKind.Exhaustive,
                 Solver = "exhaustive",
                 Variant = $"combinations={combinations}",
-                Mode = BranchAndBoundMode.Unconstrained.ToString()
+                Mode = BranchAndBoundMode.Unconstrained.ToString(),
+                BnbMode = BranchAndBoundMode.Unconstrained
             });
         }
 
+        AddMipConfig(
+            configs, options.MipBackend, options.MipTimeLimitSeconds, options.RelativeGap,
+            options.MipThreads, "role=primary");
+        if (Math.Abs(options.MipTimeLimitSeconds - SmallMipTimeLimitSeconds) > 1e-9)
+        {
+            AddMipConfig(
+                configs, options.MipBackend, SmallMipTimeLimitSeconds, options.RelativeGap,
+                options.MipThreads, "role=time-limit-curve");
+        }
+
+        string? crossBackend = ResolveCrossCheckBackend(options);
+        if (crossBackend is not null
+            && IsCrossCheckScenario(scenario.Id)
+            && !string.Equals(crossBackend, options.MipBackend, StringComparison.Ordinal))
+        {
+            AddMipConfig(
+                configs, crossBackend, options.MipTimeLimitSeconds, options.RelativeGap,
+                options.MipThreads, "role=cross-check");
+        }
+
+        return configs;
+    }
+
+    private static void AddMipConfig(
+        List<SolverConfig> configs,
+        string backend,
+        double timeLimitSeconds,
+        double relativeGap,
+        int threads,
+        string note)
+    {
         configs.Add(new SolverConfig
         {
             Kind = SolverKind.Mip,
             Solver = "mip",
-            Variant = $"{options.MipBackend},tl={FormatSeconds(options.MipTimeLimitSeconds)}s",
+            Variant = $"{backend},tl={FormatSeconds(timeLimitSeconds)}s",
+            Backend = backend,
             Mode = BranchAndBoundMode.Unconstrained.ToString(),
-            Threads = options.MipThreads
+            Threads = threads,
+            TimeLimitSeconds = timeLimitSeconds,
+            RelativeGap = relativeGap,
+            BnbMode = BranchAndBoundMode.Unconstrained,
+            Note = note
         });
-
-        return configs;
     }
+
+    private static void ValidateConfigs(IReadOnlyList<SolverConfig> configs)
+    {
+        foreach (var config in configs)
+        {
+            if (config.Kind is SolverKind.Beam or SolverKind.Bnb or SolverKind.Exhaustive
+                && config.BnbMode is null)
+            {
+                throw new InvalidOperationException(
+                    $"Harness: BranchAndBoundMode должен быть явно задан для {config.Solver}/{config.Variant}.");
+            }
+            if (config.Kind == SolverKind.Bnb && config.Budget is null)
+                throw new InvalidOperationException(
+                    $"Harness: NodeBudget должен быть явно задан для {config.Solver}/{config.Variant}.");
+        }
+    }
+
+    private static bool ShouldIncludeConstrained(InstanceScenario scenario)
+    {
+        if (string.Equals(scenario.Id, "overload", StringComparison.Ordinal))
+            return false;
+        var beam = new SequentialBeamSolver().Solve(scenario.Instance, new McfSolverOptions
+        {
+            BeamWidth = 32,
+            BranchAndBoundMode = BranchAndBoundMode.Unconstrained
+        });
+        return beam.Feasible;
+    }
+
+    private static string? ResolveCrossCheckBackend(ComparisonCliOptions options)
+    {
+        if (string.Equals(options.MipCrossCheckBackend, "none", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (!string.Equals(options.MipCrossCheckBackend, "auto", StringComparison.OrdinalIgnoreCase))
+            return options.MipCrossCheckBackend;
+        return string.Equals(options.MipBackend, "highs-native", StringComparison.Ordinal)
+            ? "ortools-scip"
+            : "highs-native";
+    }
+
+    private static bool IsCrossCheckScenario(string scenarioId)
+        => scenarioId.StartsWith("tiny-", StringComparison.Ordinal)
+            || scenarioId.StartsWith("small-", StringComparison.Ordinal);
 
     private static ComparisonRow RunManaged(
         SolverConfig config, string scenarioId, McfInstance instance, int repeat)
@@ -202,23 +308,33 @@ internal static class ComparisonRunner
         }
 
         var validation = SolutionValidator.Validate(instance, result);
+        double? mlu = ComputeMlu(instance, result);
         return new ComparisonRow
         {
             ScenarioId = scenarioId,
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Backend = null,
+            Version = null,
             Mode = config.Mode,
             Budget = config.Budget,
             Threads = config.Threads,
+            TimeLimitSeconds = null,
+            RelativeGap = null,
             Status = result.Status.ToString(),
             Feasible = result.Feasible,
             ProvenOptimal = result.ProvenOptimal,
-            Mlu = ComputeMlu(instance, result),
+            Mlu = mlu,
+            MluModel = null,
+            IncumbentMlu = mlu,
             LowerBound = Finite(result.LowerBound),
+            ModelVariables = null,
+            ModelRows = null,
             ElapsedMs = sw.Elapsed.TotalMilliseconds,
             ExploredNodes = result.Stats?.ExploredNodes,
             BudgetExhausted = result.Stats?.BudgetExhausted,
+            GapEligible = config.GapEligible,
             Validation = validation.IsValid ? "ok" : validation.ToString(),
             Notes = config.Note
         };
@@ -254,7 +370,6 @@ internal static class ComparisonRunner
     }
 
     private static async Task<ComparisonRow> RunMipAsync(
-        ComparisonCliOptions options,
         SolverConfig config,
         string scenarioId,
         int repeat,
@@ -267,13 +382,18 @@ internal static class ComparisonRunner
                 worker.UnavailableReason ?? "MIP worker недоступен.");
         }
 
+        string backend = config.Backend
+            ?? throw new InvalidOperationException("MIP backend должен быть задан явно.");
+        double timeLimit = config.TimeLimitSeconds
+            ?? throw new InvalidOperationException("MIP time limit должен быть задан явно.");
+
         var request = new MipBenchRequest
         {
-            Backend = options.MipBackend,
+            Backend = backend,
             ScenarioId = scenarioId,
-            TimeLimitSeconds = options.MipTimeLimitSeconds,
-            Threads = options.MipThreads,
-            RelativeGap = options.RelativeGap,
+            TimeLimitSeconds = timeLimit,
+            Threads = config.Threads ?? 1,
+            RelativeGap = config.RelativeGap ?? 0d,
             WarmStart = false,
             Warmup = false,
             RepeatIndex = repeat
@@ -297,26 +417,35 @@ internal static class ComparisonRunner
         if (m.Error is not null)
             return CreateErrorRow(config, scenarioId, repeat, m.Error);
 
-        string notes =
-            $"backend={m.Backend}, version={m.Version}, vars={m.ModelVariables}, rows={m.ModelRows}, " +
-            $"termination={m.TerminationReason}";
+        string notes = string.IsNullOrWhiteSpace(config.Note)
+            ? $"termination={m.TerminationReason}"
+            : $"{config.Note}; termination={m.TerminationReason}";
         return new ComparisonRow
         {
             ScenarioId = scenarioId,
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Backend = m.Backend,
+            Version = m.Version,
             Mode = config.Mode,
             Budget = null,
             Threads = m.Threads,
+            TimeLimitSeconds = Finite(m.TimeLimitSeconds) ?? timeLimit,
+            RelativeGap = m.RelativeGap,
             Status = m.Status,
             Feasible = m.Feasible,
             ProvenOptimal = m.ProvenOptimal,
             Mlu = Finite(m.MluEvaluated),
+            MluModel = Finite(m.MluModel),
+            IncumbentMlu = Finite(m.MluEvaluated),
             LowerBound = Finite(m.LowerBound),
+            ModelVariables = m.ModelVariables,
+            ModelRows = m.ModelRows,
             ElapsedMs = Finite(m.SolveMs) ?? Finite(m.EndToEndMs),
             ExploredNodes = null,
             BudgetExhausted = null,
+            GapEligible = config.GapEligible,
             Validation = m.ValidationOk ? "ok" : (m.ValidationReport ?? "invalid"),
             Notes = notes
         };
@@ -330,12 +459,17 @@ internal static class ComparisonRunner
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Backend = config.Backend,
             Mode = config.Mode,
             Budget = config.Budget,
             Threads = config.Threads,
+            TimeLimitSeconds = config.TimeLimitSeconds,
+            RelativeGap = config.RelativeGap,
+            GapEligible = false,
             Skipped = true,
             SkipReason = reason,
-            Validation = "skipped"
+            Validation = "skipped",
+            Notes = config.Note
         };
 
     private static ComparisonRow CreateErrorRow(
@@ -346,11 +480,16 @@ internal static class ComparisonRunner
             RepeatIndex = repeat,
             Solver = config.Solver,
             Variant = config.Variant,
+            Backend = config.Backend,
             Mode = config.Mode,
             Budget = config.Budget,
             Threads = config.Threads,
+            TimeLimitSeconds = config.TimeLimitSeconds,
+            RelativeGap = config.RelativeGap,
+            GapEligible = false,
             Error = error,
-            Validation = "error"
+            Validation = "error",
+            Notes = config.Note
         };
 
     private static bool TryComputeCombinations(PathCandidate[][] candidates, out long combinations)

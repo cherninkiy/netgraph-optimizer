@@ -5,8 +5,20 @@
   <Folder Name="/src/">
     <Project Path="src/NetGraph.Cli/NetGraph.Cli.csproj" />
     <Project Path="src/NetGraph.Core/NetGraph.Core.csproj" />
+    <Project Path="src/NetGraph.Oracle/NetGraph.Oracle.csproj" />
+    <Project Path="src/NetGraph.Oracle.OrTools/NetGraph.Oracle.OrTools.csproj" />
+    <Project Path="src/NetGraph.Oracle.Highs/NetGraph.Oracle.Highs.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/NetGraph.Compare/NetGraph.Compare.csproj" />
+    <Project Path="tools/NetGraph.Compare.Common/NetGraph.Compare.Common.csproj" />
+    <Project Path="tools/NetGraph.Compare.Highs/NetGraph.Compare.Highs.csproj" />
+    <Project Path="tools/NetGraph.Compare.OrTools/NetGraph.Compare.OrTools.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NetGraph.Tests/NetGraph.Tests.csproj" />
+    <Project Path="tests/NetGraph.Oracle.Tests/NetGraph.Oracle.Tests.csproj" />
+    <Project Path="tests/NetGraph.Oracle.OrTools.Tests/NetGraph.Oracle.OrTools.Tests.csproj" />
+    <Project Path="tests/NetGraph.Oracle.Highs.Tests/NetGraph.Oracle.Highs.Tests.csproj" />
   </Folder>
 </Solution>

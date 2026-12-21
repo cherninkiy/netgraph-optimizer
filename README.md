@@ -156,6 +156,10 @@ dot -Tpng graph.dot -o network.png
   (семантика и ограничения — в [docs/model.md](docs/model.md)).
 - [Сравнение алгоритмов распределения потоков](docs/solver-algorithms-bench.md) —
   Beam ширины 1, Layered Beam, Bounded Best-First и Branch & Bound.
+- [Сравнение эвристик и MIP по optimality gap](docs/optimality-gap-bench.md) —
+  Beam, Branch & Bound, Exhaustive и MIP на сценариях `InstanceCatalog`:
+  `GapToOpt_pool`, `GapToLB`, статусы и время (условия и правила
+  интерпретации — в документе; таблицы заполняются после фактического прогона).
 - [Сравнение поиска кратчайших путей](docs/shortest-path-bench.md) —
   Дейкстра и A* внутри генерации кандидатов; семантика `Cost`/`Latency`
   зафиксирована в [docs/model.md](docs/model.md).

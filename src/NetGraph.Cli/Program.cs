@@ -27,7 +27,11 @@ var bnb = Timed(() => bnbSolver.Solve(
     initialUpperBound: seq.Result.Mlu,
     initialAssignment: seq.Result.PathIndices));
 Print("Parallel B&B", bnb);
-Console.WriteLine($"  узлов дерева B&B: {bnbSolver.ExploredNodes}, статус: {bnb.Result.Status}, доказан оптимум: {bnb.Result.ProvenOptimal}");
+var bnbStats = bnb.Result.Stats;
+Console.WriteLine(
+    $"  узлов дерева B&B: {bnbStats?.ExploredNodes ?? bnbSolver.ExploredNodes}, " +
+    $"статус: {bnb.Result.Status}, доказан оптимум: {bnb.Result.ProvenOptimal}, " +
+    $"бюджет исчерпан: {bnbStats?.BudgetExhausted ?? false}");
 
 DotExporter.Export("graph.dot", graph, bnb.Result.Utilization ?? Array.Empty<float>());
 Console.WriteLine();
@@ -41,4 +45,13 @@ static (SolverResult Result, long Ms) Timed(Func<SolverResult> f)
 }
 
 static void Print(string name, (SolverResult Result, long Ms) t)
-    => Console.WriteLine($"{name,-16} MLU={t.Result.Mlu:F3} feasible={t.Result.Feasible} time={t.Ms} ms");
+{
+    var r = t.Result;
+    var stats = r.Stats;
+    string explored = stats is null ? "n/a" : stats.ExploredNodes.ToString();
+    string budgetExhausted = stats is null ? "n/a" : stats.BudgetExhausted.ToString();
+    Console.WriteLine(
+        $"{name,-16} MLU={r.Mlu:F3} feasible={r.Feasible} status={r.Status} " +
+        $"proven={r.ProvenOptimal} time={t.Ms} ms " +
+        $"explored={explored} budgetExhausted={budgetExhausted}");
+}

@@ -146,7 +146,7 @@ internal sealed record ComparisonCliOptions
           --mip-time-limit <v>       лимит MIP (60s/число/ms; по умолчанию 60s; 5s LB-кривая добавляется отдельно)
           --mip-threads N            потоков MIP (по умолчанию 1)
           --relative-gap G           относительный gap MIP (по умолчанию 0)
-          --export <dir>             записать optimality-gap.csv и .md
+          --export <dir>             записать optimality-gap.csv и .md в <dir>-<timestamp>/
           --help, -h                 эта справка
         """;
 

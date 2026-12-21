@@ -89,14 +89,16 @@ internal static class ComparisonRunner
 
         if (!string.IsNullOrWhiteSpace(options.ExportDirectory))
         {
-            Directory.CreateDirectory(options.ExportDirectory);
-            string mdPath = Path.Combine(options.ExportDirectory, "optimality-gap.md");
-            string csvPath = Path.Combine(options.ExportDirectory, "optimality-gap.csv");
+            string exportDirectory = ExportPath.WithTimestamp(options.ExportDirectory);
+            Directory.CreateDirectory(exportDirectory);
+            string mdPath = Path.Combine(exportDirectory, "optimality-gap.md");
+            string csvPath = Path.Combine(exportDirectory, "optimality-gap.csv");
             await File.WriteAllTextAsync(mdPath, markdown);
             await File.WriteAllTextAsync(csvPath, csv);
             stdout.WriteLine();
-            stdout.WriteLine($"Markdown: {mdPath}");
-            stdout.WriteLine($"CSV:      {csvPath}");
+            stdout.WriteLine($"Export dir: {exportDirectory}");
+            stdout.WriteLine($"Markdown:   {mdPath}");
+            stdout.WriteLine($"CSV:        {csvPath}");
         }
 
         return 0;

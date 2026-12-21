@@ -166,7 +166,7 @@ internal sealed record MipBenchCliOptions
           --warmup / --no-warmup     лёгкий прогрев JIT/backend на tiny-1 (по умолчанию включён)
           --relative-gap G           относительный gap (по умолчанию 0)
           --node-limit N             лимит узлов (опционально)
-          --export <dir>             записать mip-backends.csv и mip-backends.md
+          --export <dir>             записать mip-backends.csv и mip-backends.md в <dir>-<timestamp>/
           --help, -h                 эта справка
         """;
 

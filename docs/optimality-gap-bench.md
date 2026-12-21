@@ -114,8 +114,10 @@ dotnet run --project tools/NetGraph.Compare -c Release -- \
   --export artifacts/oracle-compare/optimality-gap
 ```
 
-Экспортируются `optimality-gap.md` и `optimality-gap.csv` в `artifacts/`
-(каталог не коммитится). Опции: `--scenario`, `--all`, `--export`, `--repeats`,
+Экспортируются `optimality-gap.md` и `optimality-gap.csv` в каталог с
+timestamp-суффиксом `<export>-YYYYMMDD-HHMMSS/` в `artifacts/` (каталог не
+коммитится; при совпадении имён добавляется числовой суффикс). Опции:
+`--scenario`, `--all`, `--export`, `--repeats`,
 `--mip-backend`, `--mip-cross-backend`, `--mip-time-limit`, `--mip-threads`,
 `--relative-gap`.
 

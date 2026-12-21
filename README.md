@@ -4,6 +4,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Tests](https://github.com/cherninkiy/netgraph-optimizer/actions/workflows/build.yml/badge.svg?job=build)](https://github.com/cherninkiy/netgraph-optimizer/actions/workflows/build.yml)
 
+> **Status:** v1.0.0 — frozen reference implementation. Семантика зафиксирована
+> в [docs/model.md](docs/model.md) (`Semantics version: 1`). Проект решает
+> статический MCF и служит baseline для `netgraph-rebalance`
+> ([docs/roadmap.md](docs/roadmap.md)). Новые фичи не добавляются; багфиксы —
+> patch-релизами. История версий — [CHANGELOG.md](CHANGELOG.md). Границы
+> применимости — [docs/known-issues.md](docs/known-issues.md), окружение и
+> версии зависимостей — [docs/environment.md](docs/environment.md).
+
 Оптимизатор распределения трафика в SDN-сети: для каждого потока (flow) с требованиями по полосе и максимальной задержке выбираем путь из пула кандидатов так, чтобы минимизировать **максимальную утилизацию канала (MLU)**; `Feasible = (MLU <= 1)` — классификатор, а не жёсткое ограничение целевой функции (см. [docs/model.md](docs/model.md)).
 
 Это задача **Multi-Commodity Flow**, решаемая комбинацией:
@@ -311,3 +319,9 @@ optional миграции, churn, целевая функция `MLU + λ·churn
 ## Автор
 
 **cherninkiy** — [github.com/cherninkiy](https://github.com/cherninkiy)
+
+**Цитирование:** при использовании проекта в публикациях и отчётах ссылайтесь
+на автора (`cherninkiy`) и репозиторий
+[netgraph-optimizer](https://github.com/cherninkiy/netgraph-optimizer) с
+указанием версии (`v1.0.0`, `Semantics version: 1`). Отдельный файл
+`CITATION.cff` в репозиторий не включён.

@@ -305,12 +305,23 @@ internal static class ComparisonRunner
             if (IsValidGapRow(row) && row.Mlu is double mluForLb && row.LowerBound is double lb)
                 gapToLb = RelativeGapOrZero(mluForLb, lb);
 
+            string? notes = row.Notes;
+            if (optInfo.OptPool is double optPool
+                && IsValidGapRow(row)
+                && row.Mlu is double rowMlu
+                && IsBelowOptByMoreThanEps(rowMlu, optPool))
+            {
+                string warning = $"WARN: Mlu < OPT_pool - eps (Mlu={rowMlu:0.######}, OPT_pool={optPool:0.######}; bug/different semantics)";
+                notes = string.IsNullOrWhiteSpace(notes) ? warning : $"{notes}; {warning}";
+            }
+
             result.Add(row with
             {
                 OptPool = optInfo.OptPool,
                 OptPoolSource = optInfo.Source,
                 GapToOptPool = gapToOpt,
-                GapToLowerBound = gapToLb
+                GapToLowerBound = gapToLb,
+                Notes = notes
             });
         }
         return result;
@@ -361,6 +372,13 @@ internal static class ComparisonRunner
         if (reference == 0d && Math.Abs(value) <= ModelTolerances.EpsAbs)
             return 0d;
         return null;
+    }
+
+    private static bool IsBelowOptByMoreThanEps(double mlu, double optPool)
+    {
+        double tolerance = ModelTolerances.EpsAbs
+            + ModelTolerances.EpsRel * Math.Max(Math.Abs(mlu), Math.Abs(optPool));
+        return mlu < optPool && Math.Abs(mlu - optPool) > tolerance;
     }
 
     private static ComparisonRow RunManaged(

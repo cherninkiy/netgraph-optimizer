@@ -262,6 +262,25 @@ CLI-runner по MPS. При недоступном worker/бэкенде стр�
 `skipped=true` с `skip_reason`; ошибки worker — `error`, а не молчаливое
 исключение.
 
+> **Почему основной прогон не на BenchmarkDotNet.**
+> `BenchmarkDotNet` 0.14 уже используется в проекте и может быть полезен как
+> дополнительный микробенчмарк для `MipModelBuilder` и коротких in-process
+> запусков `MipOracleSolver` на `tiny-*`/`small-*` — отдельными проектами
+> `NetGraph.Oracle.Benchmarks.OrTools` и `NetGraph.Oracle.Benchmarks.Highs`
+> (по одному native-пакету на проект, иначе конфликтует `highs.dll`).
+> Для основного сравнения этапа 4 он не используется как замена harness:
+> BDN ориентирован на повторяемые короткие операции в одном процессе, а здесь
+> нужна матрица `backend × scenario × time_limit × threads × warm start ×
+> repeats`, изолированные worker-процессы (один native-пакет на процесс),
+> чередование порядка backend'ов, обработка time-limit как censored-измерений
+> (`Feasible/Unknown + incumbent + LB + TerminationReason`), пиковый RSS
+> процесса и custom-метрики (`MluEvaluated`/`MluModel`, `LowerBound`,
+> `ValidationOk`, `OPT_pool`). `MemoryDiagnoser` BDN не заменяет RSS/working
+> set, а для статусов/bounds/валидации всё равно нужны отдельные exporter'ы.
+> Поэтому `tools/NetGraph.Compare` остаётся основным воспроизводимым harness
+> и источником CSV/Markdown для этого отчёта; BDN — только опциональное
+> дополнение с отдельными микробенчмарками.
+
 ## Метрики
 
 ### Корректность

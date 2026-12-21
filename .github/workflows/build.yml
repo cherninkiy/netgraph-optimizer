@@ -25,4 +25,42 @@ jobs:
         run: dotnet build --no-restore -c Release
 
       - name: Test
-        run: dotnet test --no-build -c Release --verbosity normal
+        run: dotnet test tests/NetGraph.Tests/NetGraph.Tests.csproj --no-build -c Release --verbosity normal
+
+  oracle:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -c Release
+
+      - name: Test Oracle (Category=Oracle)
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          {
+            echo "=== NetGraph.Oracle.Tests ==="
+            dotnet test tests/NetGraph.Oracle.Tests/NetGraph.Oracle.Tests.csproj --no-build -c Release --filter "Category=Oracle" --verbosity normal
+            echo "=== NetGraph.Oracle.OrTools.Tests ==="
+            dotnet test tests/NetGraph.Oracle.OrTools.Tests/NetGraph.Oracle.OrTools.Tests.csproj --no-build -c Release --filter "Category=Oracle" --verbosity normal
+            echo "=== NetGraph.Oracle.Highs.Tests ==="
+            dotnet test tests/NetGraph.Oracle.Highs.Tests/NetGraph.Oracle.Highs.Tests.csproj --no-build -c Release --filter "Category=Oracle" --verbosity normal
+          } 2>&1 | tee artifacts/oracle-tests.log
+
+      - name: Upload Oracle test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-tests-log
+          path: artifacts/oracle-tests.log

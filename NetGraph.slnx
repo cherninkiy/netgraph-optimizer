@@ -17,5 +17,8 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NetGraph.Tests/NetGraph.Tests.csproj" />
+    <Project Path="tests/NetGraph.Oracle.Tests/NetGraph.Oracle.Tests.csproj" />
+    <Project Path="tests/NetGraph.Oracle.OrTools.Tests/NetGraph.Oracle.OrTools.Tests.csproj" />
+    <Project Path="tests/NetGraph.Oracle.Highs.Tests/NetGraph.Oracle.Highs.Tests.csproj" />
   </Folder>
 </Solution>

@@ -17,5 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\NetGraph.Oracle\NetGraph.Oracle.csproj" />
     <ProjectReference Include="..\..\tools\NetGraph.Compare.Common\NetGraph.Compare.Common.csproj" />
+    <ProjectReference Include="..\..\tools\NetGraph.Compare.OrTools\NetGraph.Compare.OrTools.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\tools\NetGraph.Compare.Highs\NetGraph.Compare.Highs.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>
